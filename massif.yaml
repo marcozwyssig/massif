@@ -24,6 +24,10 @@ artifacts:
   jars-check: { kind: test-result, path: build/test/jars.json }
   massif-release: { kind: release }
 
+generated:
+  ci-workflow: { path: .github/workflows/ci.yml, by: support workflows }
+  release-workflow: { path: .github/workflows/release.yml, by: support workflows }
+
 ci:
   build:
     commands:
