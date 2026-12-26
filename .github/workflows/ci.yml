@@ -1,0 +1,209 @@
+# GENERATED from massif.yaml by `massif support github workflows`. Do not edit.
+#
+# The steps below are the product's own commands, resolved against massif.yaml's command tree, so
+# a command that is renamed or removed breaks generation instead of leaving a workflow calling
+# something that is gone. `--check` reports drift and returns 1.
+
+name: ci
+on:
+  pull_request: null
+  push:
+    branches:
+    - main
+    - release/v*
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+
+  # GitHub-hosted Ubuntu: docker is already on the machine. This job pins no Python, so the
+  # launcher builds its venv with the runner's own python3.
+  #
+  # si#858: derived from this product's command tree, which declares no `workflows: ci:`. This job
+  # runs every unattended leaf of `ci build` and `ci test` in manifest order, a consumer after its
+  # producer. Every leaf after the first runs unless the run is cancelled or a preparation step
+  # went red, so one red gate hides none of the others; a consumer also waits for its producer's
+  # success, so a red producer shows as one red step and its consumer as skipped. A leaf that runs
+  # after all the others (the report) runs last and always.
+  #
+  # Left out:
+  # `build maven-pack` - needs a release tag; `release all` runs it with the release's tag
+  # `test jars` - needs a release tag; `release all` runs it with the release's tag
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=massif`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+      # because the job's own first docker step meets the same daemon and says why.
+      #
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=massif 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # si#1139: a `pull_request` run checks out the pull request's code, and on a self-hosted runner that
+      # code runs on a machine that outlives the job: as the runner's user, beside its docker daemon, its caches
+      # and its workspace, which this repository's later pushes and releases run on. GitHub keeps a fork's run
+      # from the repository's secrets, not from that machine. So a run whose head is another repository stops
+      # here, red and named, before the checkout. A pull request from a branch of this repository runs: whoever
+      # can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
+      # this step is skipped there.
+      - name: Refuse a fork's pull request on a machine that outlives the job
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+          && runner.environment != 'github-hosted'
+        run: |
+          echo "::error::this pull request comes from a fork, and this job runs on a self-hosted machine that outlives it and runs this repository's later jobs, so the fork's code is not checked out here (si#1139). A maintainer who has read the change pushes its head to a branch of this repository and opens the pull request from there; jobs on GitHub-hosted runners run as before."
+          exit 1
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      - run: exec ./massif.sh test unit
+      - if: ${{ !cancelled() }}
+        run: exec ./massif.sh test generated

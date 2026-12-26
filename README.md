@@ -1,28 +1,44 @@
-# platform
+# massif
 
-Domain-agnostic shared core for the `*ctl` product family (netctl, infractl). See the design spec in
-netctl: `docs/superpowers/specs/2026-07-07-platform-core-extraction-infractl-bootstrap-design.md`.
+The shared foundation of the `*ctl` products: what netctl and infractl have in common and what needs no product
+knowledge. Today that is one Java library, `consensus`: the Raft wiring (Apache Ratis), the mTLS material, and the
+table that records the last applied log index. The repository was called `platform` until December 2026.
 
-**Adopting the delivery kernel for a new product?** `pip install simplon`, then `simplon init <name>`.
-The Python kernel now lives at [github.com/marcozwyssig/simplon](https://github.com/marcozwyssig/simplon)
-and is consumed from PyPI; nothing is vendored for it. See
-[`docs/adopting-the-platform.md`](docs/adopting-the-platform.md).
+A product's delivery (build, test, release, deploy) is not here. That is
+[simplon](https://github.com/marcozwyssig/simplon).
 
-What remains here is the **Java block**. The products vendor this repo as a git submodule at
-`lib/platform` for the Gradle composite (`includeBuild("lib/platform")`, coordinates
-`info.zwyssig.platform:consensus`).
+## Use it
 
-## Layout
+The library is in this repository's Maven registry on GitHub Packages:
 
-arc42 building blocks under `src/` (platform#2, mirrors netctl#548): each block owns its code and
-tests, with the language level inside the block and the test LEVEL on top.
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        maven("https://maven.pkg.github.com/marcozwyssig/massif") {
+            credentials {
+                username = "token"
+                password = System.getenv("GITHUB_TOKEN")
+            }
+            content { includeGroup("info.zwyssig.massif") }
+        }
+    }
+}
 
+// build.gradle.kts
+implementation("info.zwyssig.massif:consensus:<version>")
 ```
-src/consensus/                     Java lib block: Raft wiring, mTLS material, appliedIndex JPA
-  src/java/                        Gradle module :consensus (group info.zwyssig.platform)
-  test/unit/java/                  JUnit tests (+ resources/)
-```
 
-## Test
+GitHub asks every reader for a token with `read:packages`, although this repository is public.
 
-    gradle :consensus:test
+The product's Liquibase master includes the applied-index table:
+`<include file="db/changelog/massif-raft-applied-index.xml"/>`.
+
+## Work on it
+
+    ./massif.sh test unit       compile and run the JUnit tests, in Docker
+    ./massif.sh support layout  show the tree against simplon's directory template
+
+A release is started by hand: the workflow `Release` with a version such as `v0.1.0`, first as a dry run. It asks
+for a green CI run of the commit, packs and checks the jar, uploads it and then pushes the tag. A published version cannot be replaced; a mistake costs a new version.

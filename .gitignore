@@ -3,6 +3,49 @@ __pycache__/
 .venv/
 .pytest_cache/
 
-# Gradle (Java build, Phase 2) - never commit build output into the shared-core repo.
+# Gradle
 .gradle/
 build/
+
+# --- written by simplon ---
+# Paths the kernel's own commands leave in this tree. Appended once and never rewritten, so edit,
+# reorder or delete any line and a later `simplon init` will leave your version alone.
+#
+# Not here on purpose: .pytest_cache and .mypy_cache each write their own `.gitignore` holding `*`, so
+# git already cannot see them; si#102's generated CMakeLists.txt / .sln / .csproj, the generated
+# completions, workflows and nuget.config are meant to be COMMITTED; and `bin`/`obj` belong to MSBuild's
+# ignore file rather than to this one.
+
+# `build deps` installs pytest and mypy into the bind mount, because a --user container may write
+# nothing else (si#121). Measured at 80 MB, 61 of them mypy's mypyc-compiled binary.
+/.simplon-toolchain/
+
+# Every build output the kernel names: build/logs/ (a log per step plus the run transcript, si#148),
+# build/tools/bin, build/hugo-cache, build/docToolchain, build/home, build/nuget, and the
+# `cmake -B build` the C++ profile runs. Anchored, because a target directory named `build` is a source
+# tree and si#102 writes a committed CMakeLists.txt into it.
+/build/
+
+# gradle's project-local state, which docToolchain's own gradle writes during `docs:render`.
+/.gradle/
+
+# Where a test gate puts its allure run, its junit xml and its verdict stamp. This is the kernel's
+# DEFAULT for `suites: reports:` WITHOUT the template marker. A templated scaffold (`layout: template: 1`,
+# which `init` writes) reports to `build/reports`, which `/build/` above already ignores; a product that
+# moves that key owns the line for the new place.
+/tests/reports/
+
+# The two of those whose names are fixed wherever `reports:` points, so a moved report directory still
+# does not put a run's results in front of a reviewer.
+allure-results/
+allure-report/
+
+# The launcher's host venv, and a pytest gate's. NOT anchored, so it holds wherever `--orch-dir` and a
+# gate's `suite:` put one. A venv self-ignores only from CPython 3.13 on (EnvBuilder.scm_ignore_files):
+# measured, python:3.12.14 writes no `.gitignore` into one and python:3.13.15 does, and the launcher pins
+# no host python.
+.venv/
+
+# The kernel imports every module your tasks name on EVERY run, so `./<product>.sh help` leaves one of these
+# beside your own first body. A containerised `build unit` adds one per package it collects.
+__pycache__/

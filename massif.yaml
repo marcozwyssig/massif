@@ -1,0 +1,65 @@
+# massif's delivery manifest: Simplon assembles ./massif.sh and the workflows from it.
+#
+# massif is a library. It is built, tested and released as a Maven artifact; it is deployed nowhere, so there is
+# no `cd:` section.
+product: massif
+
+toolchains:
+  - claude
+  - gh
+
+layout:
+  template: 1
+
+artifacts:
+  # The library, in the Maven registry of this repository. GitHub asks every reader for a token with
+  # `read:packages`, although the repository is public.
+  jars:
+    kind: maven
+    registry: maven.pkg.github.com/marcozwyssig/massif
+    image: gradle:9.7.1-jdk25
+    group: info.zwyssig.massif
+    modules: [consensus]
+    path: build/maven
+  jars-check: { kind: test-result, path: build/test/jars.json }
+  massif-release: { kind: release }
+
+ci:
+  build:
+    commands:
+      maven-pack:
+        task: "build:maven-pack"
+        produces: { maven: jars }
+        ci: { skip: "needs a release tag; `release all` runs it with the release's tag" }
+  test:
+    commands:
+      unit:
+        help: "Compile the modules and run their JUnit tests (gradle, in Docker)."
+        task: toolchain:run
+        with:
+          image: gradle:9.7.1-jdk25
+          workdir: /work
+          argv: [gradle, test, --no-daemon, --console=plain]
+      jars:
+        task: "test:maven"
+        consumes: { maven: jars }
+        produces: { test-result: jars-check }
+        ci: { skip: "needs a release tag; `release all` runs it with the release's tag" }
+      generated: { task: "test:generated" }
+  release:
+    commands:
+      check: { task: "release:check" }
+      maven: { task: "release:maven", consumes: { maven: jars, evidence: [jars-check] } }
+      tag: { task: "release:tag" }
+      all:
+        # `release check` asks for a green ci.yml run of this commit, and that run holds the unit tests.
+        help: "Release a version: pack and check the jars, upload them, then push the tag."
+        depends_on: [release check, build maven-pack, test jars, release maven, release tag]
+        passes: [tag]
+        produces: { release: massif-release }
+        stop_on_failure: true
+
+support:
+  commands:
+    install: { task: "support:install" }
+    workflows: { task: "support:workflows" }

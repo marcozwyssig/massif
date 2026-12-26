@@ -1,0 +1,505 @@
+# GENERATED from massif.yaml by `massif support github workflows`. Do not edit.
+#
+# The steps below are the product's own commands, resolved against massif.yaml's command tree, so
+# a command that is renamed or removed breaks generation instead of leaving a workflow calling
+# something that is gone. `--check` reports drift and returns 1.
+
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version to release, exactly as its tag will be: vX.Y.Z'
+        required: true
+        type: string
+      dry_run:
+        description: 'Rehearse: build and check everything, publish nothing'
+        required: true
+        type: boolean
+        default: true
+      commit:
+        description: 'The commit to release (its sha); empty: the newest commit with a green ci.yml run
+          on the default branch for vX.Y.0, on release/vX.Y for a patch'
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+
+  # si#509: no command instantiates `test:report`, so this job archives no test results. Place it
+  # (`report: { task: "test:report" }` under `test`) and the job archives them.
+  #
+  # si#1167: no complete test runs before the publishing jobs: this product derives no nightly
+  # the release can run, an aggregate under `ci build` or `ci test` with `ci: { cadence: nightly }` and no `gate:`.
+  # A leaf's own `cadence: nightly` (ci-nightly.yml) is not one: it runs single leaves, not the complete test.
+  # Declare such an aggregate, and release.yml runs its file here, after the tag and before anything it publishes.
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+    timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=massif`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+      # because the job's own first docker step meets the same daemon and says why.
+      #
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=massif 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -xdev -mindepth 1 -delete || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing in the manifest): `release tag`
+      # pushes the tag and release/vX.Y with a GitHub App token where this repository holds the secrets
+      # <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY (PREFIX: the repository's name, as `token: app` names its secrets),
+      # because GitHub refuses the run's token every tag and branch at a commit whose workflows differ from the
+      # default branch's. Both absent: the run's GITHUB_TOKEN, as before - an absent App is absent, never faked. One
+      # of the two alone is a broken setup, and red here. `secrets.X != ''` hands this step true or false, never the
+      # value; it runs on a dry run too.
+      - name: Name the GitHub App secrets of this repository
+        id: app-prefix
+        run: |
+          prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+      - name: Ask whether a GitHub App cuts the tag
+        id: app
+        env:
+          PREFIX: ${{ steps.app-prefix.outputs.prefix }}
+          SET_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] != '' }}
+          SET_APP_KEY: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] != '' }}
+        run: |
+          if [ "$SET_CLIENT_ID" = true ] && [ "$SET_APP_KEY" = true ]; then
+            echo "token=app" >> "$GITHUB_OUTPUT"
+            echo "${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY are set: release tag pushes with the GitHub App token"
+          elif [ "$SET_CLIENT_ID" != true ] && [ "$SET_APP_KEY" != true ]; then
+            echo "token=github" >> "$GITHUB_OUTPUT"
+            echo "no ${PREFIX}_CLIENT_ID and no ${PREFIX}_APP_KEY: release tag pushes with the run's GITHUB_TOKEN (si#1170)"
+          else
+            echo "::error::only one of ${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY is set in this repository's Actions secrets, so the GitHub App that cuts the tag can mint no token - store both (the App's client id and a private key), or remove both to release with the run's GITHUB_TOKEN (si#1170)"
+            exit 1
+          fi
+      # si#1170: the release is cut from ONE commit, fixed here before anything else runs, and the
+      # default branch's tip is never asked again. The dispatch's `commit:` names it; else it is the commit origin's
+      # tag of this version already names (a re-run finishes that release); else the newest commit, on the branch's
+      # first-parent line, with a green ci.yml run started by a push or a dispatch - on the default branch for vX.Y.0,
+      # on the line's branch `release/vX.Y` (or the default branch) for a patch. It is checked out here, before the
+      # launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
+      # merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
+      # commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
+      # `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
+      # .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
+      # commit (measured for si#1170), so the release could never be tagged - unless the repository holds the GitHub
+      # App's secrets, whose token has `workflows` (decision 8, `APP_NOTE`): then it is said as a notice. A skipped newer
+      # commit without a green run is said as a warning.
+      - name: Fix the commit the release is cut from, and check it out
+        id: commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version - a release started from the button is spelled vX.Y.Z (no leading zero, no suffix). Nothing was chosen or cut"
+            exit 1
+          fi
+          line="release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          if [ "${BASH_REMATCH[3]}" = 0 ]; then source="$RELEASE_DEFAULT_BRANCH"; else source="$line"; fi
+          if ! git rev-parse -q --verify "refs/remotes/origin/$source^{commit}" >/dev/null; then
+            echo "::error::origin has no branch $source, which $RELEASE_VERSION is cut from (si#1170). A patch is cut from its line's branch, which the line's .0 release creates; for a line released before that, push the branch at the line's newest release tag, pick the fixes onto it, let ci.yml go green there, then start the release again"
+            exit 1
+          fi
+          tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          skipped=""
+          if [ -n "$RELEASE_COMMIT" ]; then
+            if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::commit: '$RELEASE_COMMIT' is not a commit sha (7 to 40 hex digits)"
+              exit 1
+            fi
+            if ! sha="$(git rev-parse -q --verify "$RELEASE_COMMIT^{commit}")"; then
+              echo "::error::commit: $RELEASE_COMMIT is no commit origin's branches carry"
+              exit 1
+            fi
+            how="the commit the dispatch named"
+          elif [ -n "$tagged" ]; then
+            sha="$tagged"
+            how="the commit origin's $RELEASE_VERSION already names, so this run finishes that release"
+          else
+            green=""
+            for branch in $(printf '%s\n' "$source" "$RELEASE_DEFAULT_BRANCH" | sort -u); do
+              for event in push workflow_dispatch; do
+                if ! found="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$branch&event=$event&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"; then
+                  echo "::error::could not ask GitHub for the green ci.yml runs on $branch, so no commit was chosen and none is guessed. Start the release again, or name the commit"
+                  exit 1
+                fi
+                green="$green $(printf '%s ' $found)"
+              done
+            done
+            sha=""
+            for candidate in $(git rev-list --first-parent --max-count=100 "refs/remotes/origin/$source"); do
+              case " $green " in *" $candidate "*) sha="$candidate"; break ;; esac
+            done
+            if [ -z "$sha" ]; then
+              echo "::error::none of the newest 100 commits on $source has a green ci.yml run started by a push or a workflow_dispatch, so there is no commit to release. Let ci.yml go green on $source, or name the commit"
+              exit 1
+            fi
+            newer="$(git rev-list --count "$sha..refs/remotes/origin/$source")"
+            how="the newest commit on $source with a green ci.yml run, $newer newer without one"
+            if [ "$newer" != 0 ]; then
+              skipped="HEAD $(git rev-parse "refs/remotes/origin/$source") has no green ci.yml run yet ($newer newer skipped)"
+              echo "::warning::$skipped: $RELEASE_VERSION is cut from $sha"
+            fi
+          fi
+          if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then carried=0; else carried=$?; fi
+          if [ "$carried" != 0 ] && [ "$carried" != 1 ]; then
+            echo "::error::could not ask git whether origin/$source carries $sha ($how): git merge-base --is-ancestor exited $carried, so where $RELEASE_VERSION is cut from has no answer and none is assumed (si#1225). Nothing of it was run; start the release again"
+            exit 1
+          fi
+          if [ "$carried" = 1 ] && [ "$source" != "$line" ]; then
+            echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source (si#1170). Nothing of it was run; merge it first"
+            exit 1
+          fi
+          if [ "$carried" = 1 ]; then
+            base="refs/remotes/origin/$RELEASE_DEFAULT_BRANCH"
+            unanswered="::error::origin/$source does not carry $sha ($how), and could not ask git whether"
+            answer="so the way out has no answer and none is assumed (si#1225). Nothing of it was run; start the release again"
+            if git merge-base --is-ancestor "refs/remotes/origin/$source" "$sha"; then ahead=0; else ahead=$?; fi
+            if [ "$ahead" = 1 ]; then
+              way="does not descend from $source's tip, so: cherry-pick $sha onto $source with git cherry-pick -x $sha (a pull request against $source or a push to it), let ci.yml go green there, and dispatch again with the picked commit"
+            elif [ "$ahead" != 0 ]; then
+              echo "$unanswered $sha descends from origin/$source: git merge-base --is-ancestor exited $ahead, $answer"
+              exit 1
+            else
+              if git merge-base --is-ancestor "$sha" "$base"; then merged=0; else merged=$?; fi
+              if [ "$merged" = 0 ]; then
+                way="descends from $source's tip and $RELEASE_DEFAULT_BRANCH carries it, so: fast-forward $source to $sha: git push origin $sha:refs/heads/$source; ci.yml runs on the push; dispatch again"
+              elif [ "$merged" != 1 ]; then
+                echo "$unanswered origin/$RELEASE_DEFAULT_BRANCH carries $sha: git merge-base --is-ancestor exited $merged, $answer"
+                exit 1
+              else
+                if listed="$(git cherry "$base" "$sha" "refs/remotes/origin/$source")"; then cherry=0; else cherry=$?; fi
+                if [ "$cherry" != 0 ]; then
+                  echo "$unanswered the commits between origin/$source and $sha are picks from $RELEASE_DEFAULT_BRANCH: git cherry exited $cherry, $answer"
+                  exit 1
+                fi
+                if [ -z "$listed" ]; then
+                  way="descends from $source's tip, and every commit since is a merge or one $RELEASE_DEFAULT_BRANCH carries, which git cherry does not judge, so: if those merges add nothing of their own, land $sha on $source: merge its pull request against $source, or git push origin $sha:refs/heads/$source (a fast-forward of the line); ci.yml runs on the push; dispatch again; otherwise, merge $sha to $RELEASE_DEFAULT_BRANCH first, through a pull request against $RELEASE_DEFAULT_BRANCH; then fast-forward $source to the commit $RELEASE_DEFAULT_BRANCH carries it as: git push origin <that commit>:refs/heads/$source; ci.yml runs on the push; dispatch again"
+                else
+                  unpicked=0
+                  while read -r mark commit rest; do
+                    if [ -z "$commit" ] || [ -n "$rest" ] || { [ "$mark" != + ] && [ "$mark" != - ]; }; then
+                      echo "$unanswered the commits between origin/$source and $sha are picks from $RELEASE_DEFAULT_BRANCH: git cherry listed '$mark $commit $rest', not a + or - mark and a commit, $answer"
+                      exit 1
+                    fi
+                    if [ "$mark" = - ]; then continue; fi
+                    if body="$(git log -1 --format=%B "$commit")"; then logged=0; else logged=$?; fi
+                    if [ "$logged" != 0 ]; then
+                      echo "$unanswered $commit's cherry-pick -x trailer names a commit $RELEASE_DEFAULT_BRANCH carries: git log exited $logged, $answer"
+                      exit 1
+                    fi
+                    picked=no
+                    for from in $(printf '%s\n' "$body" | sed -n -E 's/^\(cherry picked from commit ([0-9a-f]{40})\)$/\1/p'); do
+                      if git rev-parse -q --verify "$from^{commit}" >/dev/null; then here=0; else here=$?; fi
+                      if [ "$here" = 1 ]; then continue; fi
+                      if [ "$here" != 0 ]; then
+                        echo "$unanswered $commit's cherry-pick -x trailer names a commit $RELEASE_DEFAULT_BRANCH carries ($from): git rev-parse --verify exited $here, $answer"
+                        exit 1
+                      fi
+                      if git merge-base --is-ancestor "$from" "$base"; then known=0; else known=$?; fi
+                      case "$known" in
+                        0) picked=yes ;;
+                        1) ;;
+                        *) echo "$unanswered $commit's cherry-pick -x trailer names a commit $RELEASE_DEFAULT_BRANCH carries ($from): git merge-base --is-ancestor exited $known, $answer"
+                           exit 1 ;;
+                      esac
+                    done
+                    if [ "$picked" = no ]; then unpicked=$((unpicked + 1)); fi
+                  done <<< "$listed"
+                  if [ "$unpicked" = 0 ]; then
+                    way="descends from $source's tip, and every commit since is a pick of one $RELEASE_DEFAULT_BRANCH carries, so: land $sha on $source: merge its pull request against $source, or git push origin $sha:refs/heads/$source (a fast-forward of the line); ci.yml runs on the push; dispatch again"
+                  else
+                    way="descends from $source's tip, and $unpicked commit(s) since are on $RELEASE_DEFAULT_BRANCH neither as they are, nor as a pick git cherry matches, nor with a cherry-pick -x trailer naming a commit $RELEASE_DEFAULT_BRANCH carries, so: merge $sha to $RELEASE_DEFAULT_BRANCH first, through a pull request against $RELEASE_DEFAULT_BRANCH; then fast-forward $source to the commit $RELEASE_DEFAULT_BRANCH carries it as: git push origin <that commit>:refs/heads/$source; ci.yml runs on the push; dispatch again"
+                  fi
+                fi
+              fi
+            fi
+            echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source (si#1170). Nothing of it was run. It $way"
+            exit 1
+          fi
+          changed="$(git diff --name-only "$sha" "refs/remotes/origin/$RELEASE_DEFAULT_BRANCH" -- .github/workflows)"
+          if [ -n "$changed" ] && [ "$RELEASE_TAG_TOKEN" = app ]; then
+            echo "::notice::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed); \`release tag\` pushes with its GitHub App token, which has \`workflows\` (si#1170)"
+          elif [ -n "$changed" ]; then
+            prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and ${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"
+            exit 1
+          fi
+          git checkout --quiet --detach "$sha"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "$RELEASE_VERSION is cut from $sha: $how"
+          echo "- **commit**: $RELEASE_VERSION is cut from \`$sha\` ($source): $how" >> "$GITHUB_STEP_SUMMARY"
+      # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
+      # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
+      # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
+      # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      # The commit step before it (si#1170) holds the token for its `gh api` question and
+      # installs and runs nothing of the checkout.
+      - name: Provision the launcher before any step holds a token
+        run: ./massif.sh help
+      - env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./massif.sh release check -- "$RELEASE_VERSION"
+      - name: Cut the tag in this checkout
+        run: |
+          there="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          if [ -n "$there" ] && [ "$there" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$RELEASE_VERSION already exists at $there, not at this commit; choose the next version"
+            exit 1
+          fi
+          git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
+          git tag "$RELEASE_VERSION"
+      - name: The build will be stamped with the version
+        run: |
+          described="$(git describe --tags --always --dirty)"
+          [ "$described" = "$RELEASE_VERSION" ] || {
+            echo "::error::the build would be stamped $described, not $RELEASE_VERSION"
+            exit 1
+          }
+      - run: exec ./massif.sh build maven-pack --tag "$RELEASE_VERSION"
+      - run: exec ./massif.sh test jars --tag "$RELEASE_VERSION"
+      - if: ${{ inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./massif.sh release maven --tag "$RELEASE_VERSION" --dry-run
+      - if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./massif.sh release maven --tag "$RELEASE_VERSION"
+      # si#1170 decision 8: the App token for `release tag`, for this repository alone, with contents: write
+      # and workflows: write - only here; the tap's token keeps contents. It runs only when both secrets are set, and a
+      # failed mint is red: the push never falls back to the run's token behind a broken secret.
+      - id: app-token-tag
+        if: ${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}
+          private-key: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
+      - if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_APP_TOKEN: ${{ steps.app-token-tag.outputs.token }}
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
+        run: exec ./massif.sh release tag -- "$RELEASE_VERSION"
+      - name: What a release would have published (dry run)
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "dry run: nothing published for $RELEASE_VERSION"

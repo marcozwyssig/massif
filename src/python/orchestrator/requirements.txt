@@ -1,0 +1,14 @@
+# Host-Python deps for the massif orchestrator.
+#
+# The kernel is an ordinary dependency now. Bump the pin to move to a new
+# kernel; nothing is vendored and nothing is included by path. Declaring the
+# `test:typecheck-python` gate? Its mypy is an optional extra, so write
+# `simplon[typecheck]==...` here instead.
+#
+# The number below is not typed by anyone: it is the RELEASED version of the
+# kernel that scaffolded this product (simplon.cli.bootstrap.released_pin). When
+# that kernel was itself a development build, this is the release it descended
+# from - the newest simplon on PyPI at the time, and one that installs.
+simplon==0.87.0
+
+# --- massif-product-only deps ---
