@@ -7,7 +7,7 @@ name = "massif-estate"
 description = "Commands for a repository that runs a product at its sites: machine, secrets, host, stack."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["simplon>=0.95.0"]
+dependencies = ["simplon>=0.100.0"]
 dynamic = ["version"]
 
 [project.urls]

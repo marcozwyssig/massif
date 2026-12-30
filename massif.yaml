@@ -3,6 +3,7 @@
 # massif is a library for Java and a small one for Python. Both are built, tested and released with one version; they are
 # deployed nowhere, so there is no `cd:` section.
 product: massif
+words: 2
 
 toolchains:
   - claude
@@ -34,14 +35,14 @@ generated:
 
 ci:
   build:
-    commands:
+    tasks:
       maven-pack:
-        task: "build:maven-pack"
+        command: "build:maven-pack"
         produces: { maven: jars }
         ci: { skip: "needs a release tag; `release all` runs it with the release's tag" }
       estate-wheel:
         help: "Build the wheel of massif-estate; its version is the git tag."
-        task: toolchain:run
+        command: toolchain:run
         produces: { out: estate-dist }
         with:
           image: python:3.13
@@ -58,39 +59,39 @@ ci:
               /tmp/build/bin/python -m build --wheel --outdir build/estate/dist src/python/estate
               rm -rf src/python/estate/build src/python/estate/src/*.egg-info
   test:
-    commands:
+    tasks:
       unit:
         help: "Compile the modules and run their JUnit tests (gradle, in Docker)."
-        task: toolchain:run
+        command: toolchain:run
         with:
           image: gradle:9.7.1-jdk25
           workdir: /work
           argv: [gradle, test, --no-daemon, --console=plain]
       estate-unit:
-        task: "test:unit"
+        command: "test:unit"
         with:
           paths: [src/python/estate/tests]
           requirements: src/python/estate/requirements.txt
           config: src/python/estate/pyproject.toml
       estate-wheel:
-        task: "test:wheel"
+        command: "test:wheel"
         consumes: { wheel: estate-dist }
         produces: { test-result: estate-checked }
         with: { argv: "python -c 'import massif_estate; print(\"imported\")'", expect: imported }
       jars:
-        task: "test:maven"
+        command: "test:maven"
         consumes: { maven: jars }
         produces: { test-result: jars-check }
         ci: { skip: "needs a release tag; `release all` runs it with the release's tag" }
-      generated: { task: "test:generated" }
+      generated: { command: "test:generated" }
   release:
-    commands:
-      check: { task: "release:check" }
-      maven: { task: "release:maven", consumes: { maven: jars, evidence: [jars-check] } }
-      tag: { task: "release:tag" }
+    tasks:
+      check: { command: "release:check" }
+      maven: { command: "release:maven", consumes: { maven: jars, evidence: [jars-check] } }
+      tag: { command: "release:tag" }
       # After the tag, in a job of its own: PyPI knows release.yml and its environment `pypi` as the publisher.
       estate-pypi:
-        task: "release:pypi"
+        command: "release:pypi"
         consumes: { wheel: estate-dist, evidence: [estate-checked] }
         produces: { published: estate-published }
       all:
@@ -102,6 +103,6 @@ ci:
         stop_on_failure: true
 
 support:
-  commands:
-    install: { task: "support:install" }
-    workflows: { task: "support:workflows" }
+  tasks:
+    install: { command: "support:install" }
+    workflows: { command: "support:workflows" }

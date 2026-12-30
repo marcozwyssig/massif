@@ -31,7 +31,7 @@ concurrency:
 jobs:
 
   # si#509: no command instantiates `test:report`, so this job archives no test results. Place it
-  # (`report: { task: "test:report" }` under `test`) and the job archives them.
+  # (`report: { command: "test:report" }` under `test`) and the job archives them.
   #
   # si#1167: no complete test runs before the publishing jobs: this product derives no nightly
   # the release can run, an aggregate under `ci build` or `ci test` with `ci: { cadence: nightly }` and no `gate:`.
@@ -247,7 +247,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -485,7 +485,7 @@ jobs:
       # failed mint is red: the push never falls back to the run's token behind a broken secret.
       - id: app-token-tag
         if: ${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}
           private-key: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}
@@ -662,6 +662,53 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
+      # the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -xdev -mindepth 1 -delete || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
       - name: The commit to check out is named
         env:
@@ -676,7 +723,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -731,7 +778,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-estate-dist.tar" build/estate/dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: estate-dist
           path: ${{ runner.temp }}/simplon-handoff-estate-dist.tar
@@ -750,7 +797,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-estate-checked.tar" build/test/estate-wheel.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: estate-checked
           path: ${{ runner.temp }}/simplon-handoff-estate-checked.tar
@@ -761,7 +808,7 @@ jobs:
   # si#916: `release estate-pypi` promotes what this run built, in a job of its own: a publishing command of
   # the release group that `release all` does not plan. It waits for `release` and `artifacts`, so its
   # checkout is one no build ran in, what it publishes is handed over, and a rerun publishes the same bytes.
-  # Its token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with
+  # Its token scopes are its command's (the catalogue's) beside `contents: read`. A rehearsal runs it with
   # `--dry-run` and no secret. A real run requires the tag on origin at this commit. A red publish is rerun
   # with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun would
   # rebuild what it publishes.
@@ -985,7 +1032,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -1002,7 +1049,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: estate-dist
           path: ${{ runner.temp }}/simplon-received-estate-dist
@@ -1074,7 +1121,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: estate-checked
           path: ${{ runner.temp }}/simplon-received-estate-checked
@@ -1172,7 +1219,7 @@ jobs:
       # formula's comparison with PyPI's sha256 before the tap.
       - name: Upload to PyPI by Trusted Publishing
         if: ${{ !inputs.dry_run }}
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: build/estate/dist
           skip-existing: true

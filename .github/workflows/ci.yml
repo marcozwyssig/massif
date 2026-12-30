@@ -198,7 +198,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
