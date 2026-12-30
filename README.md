@@ -1,9 +1,13 @@
 # massif
 
-The shared Java foundation of the products suone (networks) and mazot (servers and IT services): what they have in
-common and what needs no product knowledge. Today that is one library, `consensus`: the Raft wiring (Apache Ratis), the
-mTLS material, and the table that records the last applied log index. suone was called `netctl` and mazot `infractl`;
-this repository was called `platform` until December 2026.
+The shared foundation of the products suone (networks) and mazot (servers and IT services): what they have in common and
+what needs no product knowledge. suone was called `netctl` and mazot `infractl`; this repository was called `platform`
+until December 2026. It holds two things, released together with one version:
+
+- **`consensus`**, a Java library: the Raft wiring (Apache Ratis), the mTLS material, and the table that records the last
+  applied log index.
+- **[`massif-estate`](src/python/estate/README.md)**, a Python package: the commands with which an operator's repository
+  makes a site's machine, its secrets, and deploys the product there.
 
 ## What belongs here
 
@@ -15,9 +19,10 @@ this repository was called `platform` until December 2026.
 ## Delivery
 
 A product's delivery (build, test, release, deploy) is not here. That is
-[simplon](https://github.com/marcozwyssig/simplon).
+[simplon](https://github.com/marcozwyssig/simplon). `massif-estate` only prepares what simplon needs at a site, and calls
+simplon.
 
-## Use it
+## Use the Java library
 
 The library is in this repository's Maven registry on GitHub Packages:
 
@@ -49,8 +54,11 @@ The product's Liquibase master includes the applied-index table:
 
 ## Work on it
 
-    ./massif.sh test unit       compile and run the JUnit tests, in Docker
-    ./massif.sh support layout  show the tree against simplon's directory template
+    ./massif.sh test unit          compile and run the JUnit tests, in Docker
+    ./massif.sh test estate-unit   run the Python tests; they need sshd, ssh, git and openssl on this machine
+    ./massif.sh support layout     show the tree against simplon's directory template
 
-A release is started by hand: the workflow `Release` with a version such as `v0.1.2`, first as a dry run. It asks
-for a green CI run of the commit, packs and checks the jar, uploads it and then pushes the tag. A published version cannot be replaced; a mistake costs a new version.
+A release is started by hand: the workflow `Release` with a version such as `v0.2.0`, first as a dry run. It asks
+for a green CI run of the commit, packs and checks the jar, uploads it and pushes the tag. Then it builds the Python
+package from the tag, checks it and uploads it to PyPI, which knows `release.yml` and its environment `pypi` as the
+publisher. A published version cannot be replaced; a mistake costs a new version.
