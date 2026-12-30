@@ -18,7 +18,7 @@ dependencies {
     api("jakarta.persistence:jakarta.persistence-api")
     api("org.slf4j:slf4j-api")
 
-    // consensus: Apache Ratis (Raft) - same versions as netctl :infrastructure.
+    // consensus: Apache Ratis (Raft).
     api("org.apache.ratis:ratis-server:3.1.3")
     api("org.apache.ratis:ratis-client:3.1.3")
     api("org.apache.ratis:ratis-grpc:3.1.3")
@@ -31,10 +31,9 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-liquibase")
     runtimeOnly("org.postgresql:postgresql")
     // Gradle 9 no longer auto-provides the JUnit Platform launcher on the test runtime classpath, and
-    // this standalone module has no transitive that pulls it (netctl :infrastructure gets it via
-    // allure-junit5). Declare it explicitly; version managed by the spring-boot-dependencies BOM (JUnit BOM).
+    // this standalone module has no transitive that pulls it. Declare it explicitly; version managed by the spring-boot-dependencies BOM (JUnit BOM).
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-    // The in-JVM Raft servers of the Multi-Raft tests (netctl#2188) need a metrics implementation;
+    // The in-JVM Raft servers of the Multi-Raft tests need a metrics implementation;
     // ratis-metrics-api only ships the loader. Products supply it at runtime themselves.
     testRuntimeOnly("org.apache.ratis:ratis-metrics-default:3.1.3")
 }

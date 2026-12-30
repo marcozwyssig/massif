@@ -7,7 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The bounded, fail-fast boot gate for E1c (#171). E1a mints the scoped {@code netctl-pki-<site>} token
+ * The bounded, fail-fast boot gate for E1c (#171). E1a mints the node's scoped PKI token
  * out of band, so at the instant Ratis wants to start the local OpenBao may still answer HTTP 403 to
  * {@code issue()}/{@code getCaCertificatePem()}. This gate polls the attempt with a fixed interval until
  * it succeeds OR a hard deadline passes; on the deadline it THROWS. It NEVER returns a fallback value,

@@ -11,8 +11,8 @@ import org.apache.ratis.protocol.exceptions.AlreadyExistsException;
 import org.apache.ratis.protocol.exceptions.GroupMismatchException;
 
 /**
- * Adds a Raft group to, and removes it from, the servers that are its members, ONLINE (netctl#2188,
- * Multi-Raft): a server built with a {@link org.apache.ratis.statemachine.StateMachine.Registry} creates the
+ * Adds a Raft group to, and removes it from, the servers that are its members, ONLINE
+ * (Multi-Raft): a server built with a {@link org.apache.ratis.statemachine.StateMachine.Registry} creates the
  * group's state machine from it when the group arrives. Mechanism only: which group a product creates, with
  * which members and when, is the product's decision.
  */

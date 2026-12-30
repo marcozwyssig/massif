@@ -8,9 +8,8 @@ import java.util.List;
  * read the catalog are configured separately and are not voters.
  *
  * <p>Neutral massif type: a plain record, NOT annotated {@code @ConfigurationProperties}. A consuming
- * product binds its own config key onto it (netctl maps {@code netctl.consensus.ratis} via a mapping
- * bean; infractl may bind {@code massif.consensus.ratis} directly). The netctl-flavoured group/storage
- * defaults ride along for now and never fire in netctl (the mapping bean always supplies real values).
+ * product binds its own config key onto it. {@code groupId} and {@code storageDir} have no default, because
+ * only the product knows them: {@link RatisConfig} refuses to build the group or the server without them.
  */
 public record RatisProperties(
         String groupId,
@@ -26,12 +25,6 @@ public record RatisProperties(
         Tls tls) {
 
     public RatisProperties {
-        if (groupId == null || groupId.isBlank()) {
-            groupId = "02511d47-d67c-49a3-9011-abb3109a44c1"; // fixed federation group UUID
-        }
-        if (storageDir == null || storageDir.isBlank()) {
-            storageDir = "/var/lib/netctl/ratis";
-        }
         if (peers == null) {
             peers = List.of();
         }
@@ -48,9 +41,9 @@ public record RatisProperties(
 
     /**
      * Ratis inter-site mutual-TLS config (#171 E1c). {@code enabled} is a DEDICATED sub-flag, separate
-     * from {@code netctl.openbao.enabled}, so the rollout is staged: converge the E1b truststore first
+     * from the product's switch for OpenBao, so the rollout is staged: converge the E1b truststore first
      * (OpenBao on, transport still plaintext, cluster healthy), then flip this flag in one coordinated
-     * redeploy. Enabling it REQUIRES {@code netctl.openbao.enabled=true}.
+     * redeploy. Enabling it REQUIRES OpenBao to be on.
      *
      * <p><b>All-or-nothing, cluster-wide.</b> Raft cannot mix plaintext and TLS peers: a TLS server
      * rejects a plaintext client and vice versa, so a half-flipped cluster splits and never forms a
