@@ -147,6 +147,7 @@ class Server:
         self.estate, self.directory = estate, directory
         self.ssh_port, self.local_port = free_port(), free_port()
         self.unseal_key = directory / "srv/acme/unseal.key"
+        self.portainer: socket.socket | None = None
         self.known_hosts = estate.root / "deploy/carriers/box-a.known_hosts"
 
     def owner_and_mode(self) -> list[str]:
@@ -187,7 +188,7 @@ def server(estate: Estate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     context_ = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context_.load_cert_chain(CERTIFICATE, _CERTIFICATE_KEY)
-    portainer = socket.create_server(("127.0.0.1", 0))
+    portainer = held.portainer = socket.create_server(("127.0.0.1", 0))
 
     def answer() -> None:
         while True:
@@ -207,7 +208,7 @@ def server(estate: Estate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     user, there = pwd.getpwuid(os.getuid()).pw_name, portainer.getsockname()[1]
     _program(tmp_path / "bin/ssh", f"""#!{sys.executable}
 import os, sys
-words = [word.replace(":localhost:{held.local_port}", ":127.0.0.1:{there}") for word in sys.argv[1:]]
+words = [word.replace("localhost:{held.local_port}", "127.0.0.1:{there}") for word in sys.argv[1:]]
 os.execv("{shutil.which('ssh')}", ["ssh", "-F", "none", "-p", "{held.ssh_port}", "-l", "{user}", "-o", "HostName=127.0.0.1", *words])
 """)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:{os.environ['PATH']}")

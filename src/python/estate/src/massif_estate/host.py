@@ -5,7 +5,6 @@ import base64
 import binascii
 import os
 import shlex
-import ssl
 
 from simplon.kernel import log
 from simplon.manifest.context import TaskRefused
@@ -49,8 +48,7 @@ def prepare(site: Site) -> None:
     print("OpenBao's key. Keep it in your password manager: without it neither its data nor a backup opens.")
     print(done.stdout.decode().replace("\n", ""))
     if not pinned.is_file():
-        with ssh.tunnel(site) as port:
-            pinned.write_text(ssl.get_server_certificate(("127.0.0.1", port), timeout=20), encoding="utf-8")
+        pinned.write_text(ssh.portainer_certificate(site), encoding="utf-8")
         log.ok(f"Portainer's certificate is in {pinned} now: commit it, it is not secret")
 
 

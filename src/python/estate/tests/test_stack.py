@@ -1,3 +1,4 @@
+import socket
 import subprocess
 
 import pytest
@@ -64,6 +65,18 @@ def test_the_other_actions_need_no_push_and_no_version(pushed, action):
     (pushed.root / "deploy/stack/compose.yml").write_text("services: { changed: {} }\n")
     commands.stack(action)
     assert pushed.calls()[0]["argv"] == ["prod-north-1", "deploy", action]
+
+
+def test_a_taken_port_stops_the_command(pushed, server):
+    with socket.create_server(("127.0.0.1", server.local_port)), pytest.raises(TaskRefused, match=f"{server.local_port}.*in use"):
+        commands.stack("version")
+    assert pushed.calls() == []
+
+
+def test_the_tunnel_is_gone_afterwards(pushed, server):
+    commands.stack("version")
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", server.local_port), timeout=1)
 
 
 def test_an_unknown_action_is_refused(pushed):

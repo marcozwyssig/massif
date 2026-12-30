@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import socket
+import ssl
 import subprocess
 import tempfile
 import time
@@ -54,9 +55,37 @@ def portainer_port(site: Site) -> int:
     return address.port or 443
 
 
+def portainer_certificate(site: Site) -> str:
+    """What Portainer shows there, read through ssh itself. No port of this machine is in between, which somebody else
+    here could hold: nothing vouches for this certificate but the way it came."""
+    port = portainer_port(site)
+    ours, theirs = socket.socketpair()
+    with ours, tempfile.TemporaryFile() as said:
+        with theirs:
+            held = subprocess.Popen(_ssh(site, "-W", f"localhost:{port}"), stdin=theirs.fileno(), stdout=theirs.fileno(), stderr=said)
+        ours.settimeout(_TUNNEL_S)
+        unproven = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        unproven.check_hostname, unproven.verify_mode = False, ssl.CERT_NONE
+        try:
+            with unproven.wrap_socket(ours, server_hostname="localhost") as shown:
+                certificate = shown.getpeercert(binary_form=True)
+        except OSError as failed:
+            held.terminate()
+            held.wait()
+            said.seek(0)
+            raise TaskRefused(f"Portainer on the machine showed no certificate ({failed}). "
+                              f"{said.read().decode(errors='replace').strip()}") from None
+        held.terminate()
+        held.wait()
+    if not certificate:
+        raise TaskRefused("Portainer on the machine showed no certificate")
+    return ssl.DER_cert_to_PEM_cert(certificate)
+
+
 @contextmanager
 def tunnel(site: Site) -> Iterator[int]:
-    """Portainer on this machine's own port of the same number, until the block ends."""
+    """Portainer on this machine's own port of the same number, until the block ends. Who took the port in between would
+    not have the pinned certificate's key, and simplon checks that."""
     port = portainer_port(site)
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

@@ -1,7 +1,6 @@
 """The host command and the tunnel against a real sshd on this machine, in a directory of the test."""
 import base64
 import socket
-import ssl
 
 import pytest
 from conftest import CERTIFICATE
@@ -23,7 +22,7 @@ def test_a_new_machine_gets_a_key_that_is_shown_once_and_fits(estate, prepared, 
     assert prepared.owner_and_mode() == ["100:1000", "0400"]
 
 
-def test_the_certificate_comes_through_the_tunnel_and_is_pinned(estate, prepared):
+def test_the_certificate_comes_through_ssh_and_is_pinned(estate, prepared):
     commands.host()
     assert (estate.site / "portainer.pem").read_text() == CERTIFICATE.read_text()
 
@@ -79,10 +78,18 @@ def test_a_path_with_shell_signs_is_only_a_path(estate, prepared):
     assert odd.stat().st_size == 32 and not list(estate.root.parent.rglob("pwned"))
 
 
-def test_a_taken_port_stops_the_command(estate, prepared):
+def test_whoever_holds_the_local_port_cannot_hand_over_a_certificate(estate, prepared):
     with socket.create_server(("127.0.0.1", prepared.local_port)):
-        with pytest.raises(TaskRefused, match=f"{prepared.local_port}.*in use"):
-            commands.host()
+        commands.host()
+    assert (estate.site / "portainer.pem").read_text() == CERTIFICATE.read_text()
+
+
+def test_a_portainer_that_does_not_answer_leaves_no_certificate(estate, prepared):
+    prepared.portainer.shutdown(socket.SHUT_RDWR)
+    prepared.portainer.close()
+    with pytest.raises(TaskRefused, match="Portainer"):
+        commands.host()
+    assert not (estate.site / "portainer.pem").exists()
 
 
 def test_without_a_terminal_no_key_is_made(estate, prepared, monkeypatch):
@@ -90,10 +97,3 @@ def test_without_a_terminal_no_key_is_made(estate, prepared, monkeypatch):
     with pytest.raises(TaskRefused, match="terminal"):
         commands.host()
     assert not prepared.unseal_key.exists()
-
-
-def test_the_tunnel_is_gone_afterwards(estate, prepared):
-    commands.host()
-    with pytest.raises(OSError):
-        socket.create_connection(("127.0.0.1", prepared.local_port), timeout=1)
-    assert ssl.PEM_cert_to_DER_cert((estate.site / "portainer.pem").read_text())
