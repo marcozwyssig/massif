@@ -62,3 +62,7 @@ A release is started by hand: the workflow `Release` with a version such as `v0.
 for a green CI run of the commit, packs and checks the jar, uploads it and pushes the tag. Then it builds the Python
 package from the tag, checks it and uploads it to PyPI, which knows `release.yml` and its environment `pypi` as the
 publisher. A published version cannot be replaced; a mistake costs a new version.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
