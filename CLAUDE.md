@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-Briefing for Claude Code working on **massif**, the product-agnostic foundation of the `*ctl` family (netctl =
-network automation, infractl = IaaS/PaaS). Read this, then `README.md`. The repository was called `platform` until
-December 2026.
+Briefing for Claude Code working on **massif**, the product-agnostic Java foundation of the products suone (network
+automation) and mazot (servers and IT services). Read this, then `README.md`. suone was called `netctl`, mazot
+`infractl`, and this repository `platform` until December 2026.
 
 ## What this is
 
@@ -21,15 +21,17 @@ manifest; `.github/workflows/` is generated from it (`./massif.sh support workfl
 
 ## How a change reaches a product
 
-netctl uses a released version from GitHub Packages. So: merge here, release a version, then bump the version in the
+suone uses a released version from GitHub Packages. So: merge here, release a version, then bump the version in the
 product. A published version is never replaced.
 
 - No `version` in a build script: the release passes it.
 - `db/changelog/massif-raft-applied-index.xml` keeps its `logicalFilePath` and the changeset's id and author.
   Liquibase identifies the changeset by them, and existing databases already ran it.
-- Ratis and Spring Boot follow netctl's infrastructure module.
+- Ratis and Spring Boot follow suone's infrastructure module.
 
 ## Java event-model decision (locked)
+
+Decided, not built yet: neither type below is in the code, both come with milestone M4.0 (Replication).
 
 massif ships an **open (non-sealed) `ReplicatedEvent` marker** as a generic bound. Each product
 seals its own event catalog and binds `E` via `CatalogStateMachine<E extends ReplicatedEvent>`.
