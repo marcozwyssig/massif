@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==84.2.1", "setuptools-scm==10.3.4"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "massif-estate"
+description = "Commands for a repository that runs a product at its sites: machine, secrets, host, stack."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["simplon>=0.100.0"]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/marcozwyssig/massif"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# The version is the release's tag: massif's jar and this package always carry the same one.
+[tool.setuptools_scm]
+root = "../../.."
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+addopts = "-q"
