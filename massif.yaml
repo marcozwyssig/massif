@@ -77,7 +77,7 @@ ci:
         command: "test:wheel"
         consumes: { wheel: estate-dist }
         produces: { test-result: estate-checked }
-        with: { argv: "python -c 'import massif_estate; print(\"imported\")'", expect: imported }
+        with: { argv: "python -c 'import massif_estate.commands; print(\"imported\")'", expect: imported }
       jars:
         command: "test:maven"
         consumes: { maven: jars }
