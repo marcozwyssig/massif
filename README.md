@@ -1,8 +1,18 @@
 # massif
 
-The shared foundation of the `*ctl` products: what netctl and infractl have in common and what needs no product
-knowledge. Today that is one Java library, `consensus`: the Raft wiring (Apache Ratis), the mTLS material, and the
-table that records the last applied log index. The repository was called `platform` until December 2026.
+The shared Java foundation of the products suone (networks) and mazot (servers and IT services): what they have in
+common and what needs no product knowledge. Today that is one library, `consensus`: the Raft wiring (Apache Ratis), the
+mTLS material, and the table that records the last applied log index. suone was called `netctl` and mazot `infractl`;
+this repository was called `platform` until December 2026.
+
+## What belongs here
+
+- **Here:** infrastructure that any product can use without a change. Where it needs something of the product, the
+  product supplies it as a bean or a setting. massif never depends on a product.
+- **In the product:** its data model, its events, and everything that knows its domain.
+- **Generated, not here:** what cleon-firn generates from a product's model, such as mappings, DTOs and endpoints.
+
+## Delivery
 
 A product's delivery (build, test, release, deploy) is not here. That is
 [simplon](https://github.com/marcozwyssig/simplon).
@@ -27,8 +37,10 @@ dependencyResolutionManagement {
 }
 
 // build.gradle.kts
-implementation("info.zwyssig.massif:consensus:<version>")
+implementation("info.zwyssig.massif:consensus:0.1.1")
 ```
+
+The releases are the [tags](https://github.com/marcozwyssig/massif/tags) of this repository, without the `v`.
 
 GitHub asks every reader for a token with `read:packages`, although this repository is public.
 
@@ -40,5 +52,5 @@ The product's Liquibase master includes the applied-index table:
     ./massif.sh test unit       compile and run the JUnit tests, in Docker
     ./massif.sh support layout  show the tree against simplon's directory template
 
-A release is started by hand: the workflow `Release` with a version such as `v0.1.0`, first as a dry run. It asks
+A release is started by hand: the workflow `Release` with a version such as `v0.1.2`, first as a dry run. It asks
 for a green CI run of the commit, packs and checks the jar, uploads it and then pushes the tag. A published version cannot be replaced; a mistake costs a new version.
