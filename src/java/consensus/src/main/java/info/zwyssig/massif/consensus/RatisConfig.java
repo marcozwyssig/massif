@@ -8,6 +8,8 @@ import org.apache.ratis.grpc.GrpcTlsConfig;
 import org.apache.ratis.protocol.RaftGroup;
 import org.apache.ratis.protocol.RaftGroupId;
 import org.apache.ratis.protocol.RaftPeer;
+import org.apache.ratis.retry.ExponentialBackoffRetry;
+import org.apache.ratis.retry.RetryPolicy;
 import org.apache.ratis.rpc.SupportedRpcType;
 import org.apache.ratis.server.RaftServer;
 import org.apache.ratis.server.RaftServerConfigKeys;
@@ -40,6 +42,15 @@ import java.util.concurrent.TimeUnit;
 @Profile("ratis")
 public class RatisConfig {
 
+    /**
+     * suone#2488: a write waits for a leader for as long as it takes, but not without a pause between two tries, which
+     * is what the Ratis client does by itself: with the other voter away that was up to 221 tries a second. The wait
+     * grows to about two seconds, below the election timeout. A server that names the leader is still followed at once.
+     */
+    private static final RetryPolicy RETRY = ExponentialBackoffRetry.newBuilder()
+            .setBaseSleepTime(TimeDuration.valueOf(100, TimeUnit.MILLISECONDS))
+            .setMaxSleepTime(TimeDuration.valueOf(2, TimeUnit.SECONDS))
+            .build();
 
     // Package-private for RatisConfigPeerTest (#772): spec = "id:host:port" or "id:[v6]:port".
     static RaftPeer peer(String spec) {
@@ -159,7 +170,8 @@ public class RatisConfig {
         RaftConfigKeysHelper.setGrpc(raft);
         RaftClient.Builder builder = RaftClient.newBuilder()
                 .setProperties(raft)
-                .setRaftGroup(group);
+                .setRaftGroup(group)
+                .setRetryPolicy(RETRY);
 
         // #171 E1c: present the SAME node leaf as the Raft client (outbound to peers), matching the
         // server side. Gated on the GrpcTlsConfig bean; absent -> plaintext client as before.
