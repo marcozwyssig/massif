@@ -48,7 +48,7 @@ public final class RatisTlsMaterialFactory {
     /** The single key entry alias in the in-memory leaf keystore (also the {@code SslBundleKey} alias). */
     public static final String KEY_ALIAS = "node";
     /** The in-memory keystore/key password (no material ever touches disk). */
-    public static final String KEYSTORE_PASSWORD = "netctl";
+    public static final String KEYSTORE_PASSWORD = "in-memory";
     private static final char[] IN_MEMORY_PASSWORD = KEYSTORE_PASSWORD.toCharArray();
 
     private RatisTlsMaterialFactory() {

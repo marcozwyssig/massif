@@ -58,10 +58,18 @@ public class RatisConfig {
         return RaftPeer.newBuilder().setId(p[0]).setAddress(p[1]).build();
     }
 
+    private static String required(String setting, String value) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("the Raft setting " + setting + " is missing; the product has to set it");
+        }
+        return value;
+    }
+
     @Bean
     public RaftGroup raftGroup(RatisProperties props) {
         List<RaftPeer> peers = props.peers().stream().map(RatisConfig::peer).toList();
-        return RaftGroup.valueOf(RaftGroupId.valueOf(UUID.fromString(props.groupId())), peers);
+        String groupId = required("groupId", props.groupId());
+        return RaftGroup.valueOf(RaftGroupId.valueOf(UUID.fromString(groupId)), peers);
     }
 
     @Bean
@@ -77,7 +85,7 @@ public class RatisConfig {
 
         var raft = new RaftProperties();
         RaftConfigKeysHelper.setGrpc(raft);
-        var storageDir = new File(props.storageDir());
+        var storageDir = new File(required("storageDir", props.storageDir()));
         RaftServerConfigKeys.setStorageDir(raft, List.of(storageDir));
         GrpcConfigKeys.Server.setPort(raft, NetUtils.createSocketAddr(self.getAddress()).getPort());
 
@@ -94,7 +102,7 @@ public class RatisConfig {
         RaftServerConfigKeys.Rpc.setTimeoutMax(raft, TimeDuration.valueOf(6, TimeUnit.SECONDS));
         RaftServerConfigKeys.Rpc.setRequestTimeout(raft, TimeDuration.valueOf(10, TimeUnit.SECONDS));
 
-        settings.ifAvailable(own -> own.applyTo(raft)); // netctl#2414: after the shared ones, so the product wins
+        settings.ifAvailable(own -> own.applyTo(raft)); // after the shared ones, so the product wins
 
         // Ratis defaults to FORMAT, which aborts if the storage dir already exists
         // (after a restart or an earlier crashed boot). Format only on first boot;
@@ -185,7 +193,7 @@ public class RatisConfig {
     }
 
     /**
-     * Give the server its state machines (netctl#2188, Multi-Raft). A product that supplies a
+     * Give the server its state machines (Multi-Raft). A product that supplies a
      * {@link StateMachine.Registry} serves several Raft groups on one server: the configured group, every group
      * added at runtime ({@link RaftGroupAdmin}) and every group a RECOVER start finds in the storage directory,
      * each with the state machine the registry returns for its id. A product that supplies a single

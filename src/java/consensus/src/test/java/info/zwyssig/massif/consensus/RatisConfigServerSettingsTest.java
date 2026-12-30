@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.ServerSocket;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.ratis.conf.RaftProperties;
 import org.apache.ratis.grpc.GrpcTlsConfig;
@@ -31,7 +32,7 @@ class RatisConfigServerSettingsTest {
         try (ServerSocket s = new ServerSocket(0)) {
             port = s.getLocalPort();
         }
-        RatisProperties props = new RatisProperties(null, "n1", List.of("n1:127.0.0.1:" + port),
+        RatisProperties props = new RatisProperties(UUID.randomUUID().toString(), "n1", List.of("n1:127.0.0.1:" + port),
                 storage.resolve("raft").toString(), 0, 0, null);
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("stateMachine", new CountingStateMachine());
