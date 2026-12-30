@@ -1,0 +1,81 @@
+"""simplon's deploy commands for a site, with its values, through the tunnel, against the pinned certificate."""
+from __future__ import annotations
+
+import os
+import re
+import ssl
+import subprocess
+import tempfile
+from pathlib import Path, PurePosixPath
+
+from simplon.manifest.context import TaskRefused
+
+from massif_estate import ssh, values
+from massif_estate.site import Site
+
+ACTIONS = ("up", "down", "stop", "start", "version")
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+#: Where systems keep the authorities they know, when Python was built for another place.
+_AUTHORITIES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem", "/etc/pki/tls/certs/ca-bundle.crt")
+
+
+def run(site: Site, action: str) -> int:
+    if action not in ACTIONS:
+        raise TaskRefused(f"{action!r} is not one of {', '.join(ACTIONS)}")
+    given = {**site.plain_values(), **_secrets(site)}
+    if not site.certificate.is_file():
+        raise TaskRefused(f"missing: {site.certificate} (deploy host fetches it)")
+    words = ["deploy", action]
+    if action == "up":
+        words += ["--version", _version(site)]
+        _refuse_what_is_not_pushed(site)
+    with tempfile.TemporaryDirectory(prefix="massif-estate-") as place:
+        known = Path(place) / "authorities.pem"
+        known.write_text(_system_authorities() + site.certificate.read_text(encoding="utf-8"), encoding="utf-8")
+        with ssh.tunnel(site):
+            return site.simplon(*words, given={**given, "SSL_CERT_FILE": str(known)})
+
+
+def _secrets(site: Site) -> dict[str, str]:
+    file = site.secrets_file
+    if not file.is_file():
+        raise TaskRefused(f"missing: {file} (deploy secrets makes it)")
+    if file.stat().st_mode & 0o077:
+        raise TaskRefused(f"others on this machine can read {file}: chmod 600 it")
+    held = values.read(file)
+    values.refuse_open(file, held)
+    return held
+
+
+def _version(site: Site) -> str:
+    file = site.product.root / site.settings.version_file
+    version = file.read_text(encoding="utf-8").strip() if file.is_file() else ""
+    if not _VERSION.fullmatch(version):
+        raise TaskRefused(f"{file} names no version yet: take a release of the product first")
+    return version
+
+
+def _refuse_what_is_not_pushed(site: Site) -> None:
+    """Portainer clones the repository, so what lies here and not there would not be what is deployed."""
+    repository = site.environment.repository
+    if repository is None:
+        return
+    branch = repository.ref.removeprefix("refs/heads/")
+    directory = str(PurePosixPath(repository.compose).parent)
+
+    def git(*words: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *words], cwd=site.product.root, capture_output=True, text=True, check=False)
+
+    fetched = git("fetch", "--quiet", "origin", branch)
+    if fetched.returncode != 0:
+        raise TaskRefused(f"git could not fetch {branch}: {fetched.stderr.strip()}")
+    same = git("diff", "--quiet", "FETCH_HEAD", "--", directory).returncode == 0
+    if not same or git("ls-files", "--others", "--exclude-standard", "--", directory).stdout:
+        raise TaskRefused(f"{directory}/ differs from what is pushed to {branch}, and Portainer deploys what is pushed")
+
+
+def _system_authorities() -> str:
+    for known in (os.environ.get("SSL_CERT_FILE"), ssl.get_default_verify_paths().cafile, *_AUTHORITIES):
+        if known and Path(known).is_file():
+            return Path(known).read_text(encoding="utf-8")
+    raise TaskRefused("found no list of known certificate authorities on this machine; name one in SSL_CERT_FILE")

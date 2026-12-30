@@ -58,6 +58,11 @@ class Site:
         return Path(self.settings.secrets).expanduser() / f"{self.path}-carrier.env"
 
     @property
+    def certificate(self) -> Path:
+        """Portainer's own certificate. That it is there says that the site's machine was prepared once."""
+        return self.directory / "portainer.pem"
+
+    @property
     def ssh_key(self) -> Path:
         return Path(self.settings.ssh_key).expanduser()
 
