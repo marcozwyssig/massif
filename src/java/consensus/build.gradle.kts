@@ -13,6 +13,9 @@ dependencyManagement {
 dependencies {
     // Spring wiring only (no Vaadin, no web): @Configuration/@Bean/@Component/@Profile + auto-config + tx.
     api("org.springframework.boot:spring-boot-autoconfigure")
+    // Optional: the health indicator is there only for a product that has Spring Boot health itself.
+    compileOnly("org.springframework.boot:spring-boot-health")
+    compileOnly("com.fasterxml.jackson.core:jackson-annotations") // Health carries them; without them javac warns
     api("org.springframework:spring-context")
     api("org.springframework:spring-tx")
     api("jakarta.persistence:jakarta.persistence-api")
@@ -25,6 +28,8 @@ dependencies {
     api("org.apache.ratis:ratis-common:3.1.3")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-health")
+    testCompileOnly("com.fasterxml.jackson.core:jackson-annotations")
     testImplementation("org.springframework.boot:spring-boot-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-jdbc-test")
     testImplementation("com.h2database:h2")
