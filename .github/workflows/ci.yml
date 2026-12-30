@@ -204,6 +204,13 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
-      - run: exec ./massif.sh test unit
+      - id: leaf_build_estate_wheel
+        run: exec ./massif.sh build estate-wheel
+      - if: ${{ !cancelled() }}
+        run: exec ./massif.sh test unit
+      - if: ${{ !cancelled() }}
+        run: exec ./massif.sh test estate-unit
+      - if: ${{ !cancelled() && steps.leaf_build_estate_wheel.outcome == 'success' }}
+        run: exec ./massif.sh test estate-wheel
       - if: ${{ !cancelled() }}
         run: exec ./massif.sh test generated
