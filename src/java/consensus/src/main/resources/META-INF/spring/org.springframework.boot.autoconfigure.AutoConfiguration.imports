@@ -1,1 +1,2 @@
 info.zwyssig.massif.consensus.MassifConsensusAutoConfiguration
+info.zwyssig.massif.consensus.RaftHealthAutoConfiguration
