@@ -29,6 +29,7 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-health")
+    testCompileOnly("com.fasterxml.jackson.core:jackson-annotations")
     testImplementation("org.springframework.boot:spring-boot-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-jdbc-test")
     testImplementation("com.h2database:h2")
