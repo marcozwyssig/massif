@@ -31,9 +31,9 @@ def host() -> int:
     return 0
 
 
-def up() -> int:
-    """Deploy the version the repository names, once the stack is what is pushed."""
-    return _stack.up(site.selected())
+def up(version: str = "") -> int:
+    """Deploy the version the repository names, once the stack is what is pushed. Another `version` is refused."""
+    return _stack.up(site.selected(), version)
 
 
 def down() -> int:
