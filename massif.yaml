@@ -63,13 +63,18 @@ ci:
       unit:
         help: "Compile the modules and run their JUnit tests (gradle, in Docker)."
         command: toolchain:run
+        level: [unit, component]  # some start Raft servers or a database in the same JVM
+        type: functional
         with:
           image: gradle:9.7.1-jdk25
           workdir: /work
           argv: [gradle, test, --no-daemon, --console=plain]
       estate-unit:
-        command: "test:unit"
+        command: "test:suite"
+        level: [unit, component]
+        type: functional
         with:
+          image: host  # the tests run sshd, ssh, git and openssl of this machine
           paths: [src/python/estate/tests]
           requirements: src/python/estate/requirements.txt
           config: src/python/estate/pyproject.toml
@@ -106,3 +111,5 @@ support:
   tasks:
     install: { command: "support:install" }
     workflows: { command: "support:workflows" }
+    # Only on a maintainer's machine: a workflow's own token cannot read the setting.
+    fork-approval: { command: "support:fork-approval" }

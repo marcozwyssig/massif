@@ -9,6 +9,6 @@
 # kernel that scaffolded this product (simplon.cli.bootstrap.released_pin). When
 # that kernel was itself a development build, this is the release it descended
 # from - the newest simplon on PyPI at the time, and one that installs.
-simplon==0.100.0
+simplon==0.103.0
 
 # --- massif-product-only deps ---
