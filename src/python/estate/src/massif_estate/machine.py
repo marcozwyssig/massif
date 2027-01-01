@@ -8,8 +8,9 @@ from pathlib import Path
 import yaml
 from simplon.kernel import log
 from simplon.manifest.context import TaskRefused
+from simplon.tasks import carrier
 
-from massif_estate import operator, values
+from massif_estate import operator, simplons, values
 from massif_estate.secretsfile import random_value
 from massif_estate.site import Site
 
@@ -32,7 +33,7 @@ def make(site: Site) -> int:
     token = operator.ask("Proxmox API token (user@realm!name=secret)")
     if not _TOKEN.fullmatch(token):
         raise TaskRefused("that is no token of the form user@realm!name=secret")
-    return site.simplon("deploy", "carrier", given={
+    return simplons.call(carrier.up, given={
         **plain, **access, f"{machine.token_from}_API_TOKEN": token,
         "SIMPLON_CARRIER_SSH_PRIVATE_KEY": site.ssh_key.read_text(encoding="utf-8")})
 

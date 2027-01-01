@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,12 +82,6 @@ class Site:
                               f"manifest calls secret. Move it to {self.secrets_file}")
         values.refuse_open(self.plain_file, held)
         return held
-
-    def simplon(self, *words: str, given: Mapping[str, str]) -> int:
-        """Run simplon's own command for this site, with `given` in its environment and in no argument."""
-        launcher = self.product.root / f"{self.product.name}.sh"
-        return subprocess.run([str(launcher), self.environment.name, *words], cwd=self.product.root,
-                              env={**os.environ, **given}, check=False).returncode
 
 
 def selected() -> Site:

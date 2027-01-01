@@ -6,34 +6,44 @@ import re
 import ssl
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from simplon.manifest.context import TaskRefused
+from simplon.tasks import deploy
 
-from massif_estate import ssh, values
+from massif_estate import simplons, ssh, values
 from massif_estate.site import Site
 
-ACTIONS = ("up", "down", "stop", "start", "version")
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 #: Where systems keep the authorities they know, when Python was built for another place.
 _AUTHORITIES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem", "/etc/pki/tls/certs/ca-bundle.crt")
 
 
-def run(site: Site, action: str) -> int:
-    if action not in ACTIONS:
-        raise TaskRefused(f"{action!r} is not one of {', '.join(ACTIONS)}")
+def up(site: Site) -> int:
+    given = _values(site)
+    version = _version(site)
+    _refuse_what_is_not_pushed(site)
+    return _through_the_tunnel(site, given, deploy.up, version)
+
+
+def run(site: Site, command: Callable[..., int], *arguments: object) -> int:
+    return _through_the_tunnel(site, _values(site), command, *arguments)
+
+
+def _values(site: Site) -> dict[str, str]:
     given = {**site.plain_values(), **_secrets(site)}
     if not site.certificate.is_file():
         raise TaskRefused(f"missing: {site.certificate} (deploy host fetches it)")
-    words = ["deploy", action]
-    if action == "up":
-        words += ["--version", _version(site)]
-        _refuse_what_is_not_pushed(site)
+    return given
+
+
+def _through_the_tunnel(site: Site, given: dict[str, str], command: Callable[..., int], *arguments: object) -> int:
     with tempfile.TemporaryDirectory(prefix="massif-estate-") as place:
         known = Path(place) / "authorities.pem"
         known.write_text(_system_authorities() + site.certificate.read_text(encoding="utf-8"), encoding="utf-8")
         with ssh.tunnel(site):
-            return site.simplon(*words, given={**given, "SSL_CERT_FILE": str(known)})
+            return simplons.call(command, *arguments, given={**given, "SSL_CERT_FILE": str(known)})
 
 
 def _secrets(site: Site) -> dict[str, str]:
