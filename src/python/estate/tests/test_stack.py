@@ -169,4 +169,18 @@ def test_simplons_exit_code_is_the_commands_and_nothing_is_left(pushed, monkeypa
 
 @pytest.mark.parametrize("name", ["carrier", "secrets", "host", "up", "down", "stop", "start", "version"])
 def test_a_command_asks_the_operator_for_no_argument(name):
-    assert not inspect.signature(getattr(commands, name)).parameters
+    parameters = inspect.signature(getattr(commands, name)).parameters
+    assert all(one.default is not inspect.Parameter.empty for one in parameters.values())
+
+
+@pytest.mark.parametrize("typed", ["v1.2.0", "1.2.0"])
+def test_up_takes_the_version_the_repository_names(pushed, typed, simplon):
+    assert commands.up(typed) == 0
+    assert simplon.calls[0]["arguments"] == {"version": "v1.2.0"}
+
+
+@pytest.mark.parametrize("typed", ["v1.3.0", "latest", "vv1.2.0"])
+def test_up_refuses_another_version_than_the_repository_names(pushed, typed, simplon):
+    with pytest.raises(TaskRefused, match=f"{typed}.*VERSION.*v1.2.0"):
+        commands.up(typed)
+    assert simplon.calls == []

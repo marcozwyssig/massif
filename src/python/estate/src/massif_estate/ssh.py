@@ -1,6 +1,7 @@
 """The site's machine over ssh, and only that one: the host key is the one simplon wrote down when it made it."""
 from __future__ import annotations
 
+import os
 import socket
 import ssl
 import subprocess
@@ -8,10 +9,13 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import IO
 from urllib.parse import urlsplit
 
+from simplon.kernel import log
 from simplon.manifest.context import TaskRefused
+from simplon.tasks.carrier import SSH_PRIVATE_KEY_ENV
 
 from massif_estate.site import Site
 
@@ -21,20 +25,21 @@ _CONNECT_S = 10
 _TUNNEL_S = 20
 
 
-def _ssh(site: Site, *options: str) -> list[str]:
+def _ssh(site: Site, *options: str, key: Path | None = None) -> list[str]:
+    key = key or site.ssh_key
     host = site.plain_values().get(site.settings.host_from)
     if not host:
         raise TaskRefused(f"{site.settings.host_from} is missing in {site.plain_file}")
     known = site.product.root / "deploy" / "carriers" / f"{site.carrier.name}.known_hosts"
     if not known.is_file():
         raise TaskRefused(f"missing: {known}. simplon writes it when it makes the machine (deploy carrier)")
-    if not site.ssh_key.is_file():
-        raise TaskRefused(f"missing: {site.ssh_key}. Put it back from your password manager")
+    if not key.is_file():
+        raise TaskRefused(f"missing: {key}. Put it back from your password manager, or the key itself into {SSH_PRIVATE_KEY_ENV}")
     settings = {"IdentitiesOnly": "yes", "BatchMode": "yes", "ConnectTimeout": str(_CONNECT_S),
                 "StrictHostKeyChecking": "yes", "UserKnownHostsFile": f'"{known}"', "GlobalKnownHostsFile": "/dev/null",
                 "HostKeyAlias": site.carrier.name}
     given = [word for name, value in settings.items() for word in ("-o", f"{name}={value}")]
-    return ["ssh", "-i", str(site.ssh_key), *given, *options, "--", f"root@{host}"]
+    return ["ssh", "-i", str(key), *given, *options, "--", f"root@{host}"]
 
 
 def run(site: Site, script: str, given: bytes = b"") -> subprocess.CompletedProcess[bytes]:
@@ -83,6 +88,23 @@ def portainer_certificate(site: Site) -> str:
 
 
 @contextmanager
+def _key(site: Site) -> Iterator[Path]:
+    """The operator's key file, or without one the key from the environment, in a file that is gone after the block."""
+    given = os.environ.get(SSH_PRIVATE_KEY_ENV, "").strip()
+    if site.ssh_key.is_file() or not given:
+        if given:
+            log.info(f"{site.ssh_key} counts, not {SSH_PRIVATE_KEY_ENV}")
+        yield site.ssh_key
+        return
+    # In a job in the runner's own directory: the runner empties it, even when it kills this process.
+    with tempfile.TemporaryDirectory(prefix="massif-estate-", dir=os.environ.get("RUNNER_TEMP") or None) as place:
+        key = Path(place) / "key"
+        with os.fdopen(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+            out.write("\n".join(given.splitlines()) + "\n")   # ssh takes no key without its last line end
+        yield key
+
+
+@contextmanager
 def tunnel(site: Site) -> Iterator[int]:
     """Portainer on this machine's own port of the same number, until the block ends. Who took the port in between would
     not have the pinned certificate's key, and simplon checks that."""
@@ -94,9 +116,9 @@ def tunnel(site: Site) -> Iterator[int]:
         except OSError as busy:
             raise TaskRefused(f"port {port} of this machine is in use or not allowed ({busy.strerror}), and the tunnel "
                               "to Portainer needs it") from None
-    command = _ssh(site, "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
-                   "-L", f"127.0.0.1:{port}:localhost:{port}")
-    with tempfile.TemporaryFile() as said:
+    with _key(site) as key, tempfile.TemporaryFile() as said:
+        command = _ssh(site, "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
+                       "-L", f"127.0.0.1:{port}:localhost:{port}", key=key)
         # A session of its own: Ctrl-C reaches simplon, which cleans up through this tunnel.
         held = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said,
                                 start_new_session=True)

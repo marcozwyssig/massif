@@ -135,14 +135,14 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 #: Portainer makes such a certificate for itself: for localhost, and nobody else vouches for it.
 _MADE = Path(tempfile.mkdtemp(prefix="massif-estate-"))
 CERTIFICATE = _MADE / "portainer.pem"
-_CERTIFICATE_KEY = _MADE / "portainer.key"
+CERTIFICATE_KEY = _MADE / "portainer.key"
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _made():
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
                     "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-days", "2",
-                    "-keyout", str(_CERTIFICATE_KEY), "-out", str(CERTIFICATE)], check=True, capture_output=True)
+                    "-keyout", str(CERTIFICATE_KEY), "-out", str(CERTIFICATE)], check=True, capture_output=True)
     yield
     shutil.rmtree(_MADE)
 
@@ -199,7 +199,7 @@ def server(estate: Estate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         f"PermitRootLogin prohibit-password\nSetEnv PATH={held.directory}/remote:/usr/bin:/bin\n")
 
     context_ = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context_.load_cert_chain(CERTIFICATE, _CERTIFICATE_KEY)
+    context_.load_cert_chain(CERTIFICATE, CERTIFICATE_KEY)
     portainer = held.portainer = socket.create_server(("127.0.0.1", 0))
 
     def answer() -> None:
