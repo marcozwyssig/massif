@@ -10,9 +10,9 @@ MECHANISM only: replication machinery - Raft wiring, mTLS material, appliedIndex
 data models. The invariant: **"gleiche Maschine, anderer Katalog"** - no product-specific data or models belong here.
 If a change requires product knowledge, it belongs in the product repo, not here.
 
-Beside the Java library stands **massif-estate**, a small Python package with the commands an operator's repository needs
-around simplon: machine, secrets, host, stack. The same invariant holds: names, paths and lists come from the caller's
-manifest, never from the code.
+Beside the Java library stands **massif-estate**, a small Python package with the commands an operator's repository
+needs around simplon: carrier, secrets, host, up, down, stop, start, version. The same invariant holds: names, paths
+and lists come from the caller's manifest, never from the code.
 
 The delivery kernel lives in [simplon](https://github.com/marcozwyssig/simplon). `massif.yaml` is this repository's
 manifest; `.github/workflows/` is generated from it (`./massif.sh support workflows`), never edited by hand.
@@ -55,7 +55,8 @@ Exhaustiveness is product-side and load-bearing. Do not seal `ReplicatedEvent` h
 
 - No secret in an argument, in output, in a log or in an error message. A refusal names the file, line and name only.
 - `ssh`, `ssh-keygen` and `git` are called with argument lists, never through a local shell string.
-- It uses simplon and Python's standard library, nothing else. simplon's own commands are called through the launcher.
+- It uses simplon and Python's standard library, nothing else. simplon's own commands are called as functions
+  (`simplons.py`), never through the launcher: the estate's commands have the same names and would start themselves.
 - `support launchers` rewrites `requirements.lock` after a change of the simplon pin.
 
 ## Conventions
