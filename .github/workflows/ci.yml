@@ -199,6 +199,9 @@ jobs:
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+        # run's checkout or not at all.
+        id: prepare_checkout
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -206,11 +209,61 @@ jobs:
           persist-credentials: false
       - id: leaf_build_estate_wheel
         run: exec ./massif.sh build estate-wheel
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}
         run: exec ./massif.sh test unit
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}
         run: exec ./massif.sh test estate-unit
       - if: ${{ !cancelled() && steps.leaf_build_estate_wheel.outcome == 'success' }}
         run: exec ./massif.sh test estate-wheel
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}
         run: exec ./massif.sh test generated
+      # si#1248: `test report` is `advisory`: it runs here, and the run's verdict does not depend on it (`continue-on-error`). The next step says whether it passed, failed (tolerated) or did not run.
+      - id: leaf_test_report
+        if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
+        env:
+          DELIVERY_TEST_HERE: '["test-unit", "test-estate-unit", "test-estate-wheel", "test-generated"]'
+        continue-on-error: true
+        run: exec ./massif.sh test report
+      - name: Say how test report went (advisory)
+        if: always()
+        shell: bash
+        env:
+          WORDS: test report
+          OUTCOME: ${{ steps.leaf_test_report.outcome }}
+        run: |
+          case "$OUTCOME" in
+            success) said="passed" ;;
+            failure) said="failed (tolerated)"
+              echo "::warning title=$WORDS failed (advisory)::$WORDS is advisory: it failed, and the run's verdict does not depend on it. Its own lines in the step above say what failed, or that it did not run." ;;
+            *) said="did not run (its step was ${OUTCOME:-never started})"
+              echo "::warning title=$WORDS did not run (advisory)::$WORDS is advisory and did not run: its step was ${OUTCOME:-never started}, so it has no verdict." ;;
+          esac
+          echo "$WORDS (advisory): $said"
+          {
+            echo "### \`$WORDS\` (advisory): $said"
+            echo ""
+            echo "Advisory: its verdict is reported here, and the run's verdict does not depend on it."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload_report
+        if: always()
+        continue-on-error: true
+        with:
+          name: allure-report
+          path: build/reports/*.html
+          if-no-files-found: error
+          retention-days: 14
+      - name: Say that the report was not uploaded
+        if: ${{ always() && steps.upload_report.outcome == 'failure' }}
+        shell: bash
+        env:
+          ARCHIVE: allure-report
+          NEEDED: ''
+        run: |
+          if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
+            echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."
+            echo "There is no \`$ARCHIVE\`: no file matches \`$NEEDED\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
+          echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"
