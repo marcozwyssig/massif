@@ -1,5 +1,12 @@
-"""What an estate's manifest names under `impl:`, for example `massif_estate.commands:machine`."""
+"""What an estate's manifest names under `impl:`, for example `massif_estate.commands:carrier`.
+
+A command named like one of simplon's does what the site needs around it and then runs simplon's own.
+"""
 from __future__ import annotations
+
+from types import SimpleNamespace
+
+from simplon.tasks import deploy
 
 from massif_estate import host as _host
 from massif_estate import machine as _machine
@@ -7,7 +14,7 @@ from massif_estate import secretsfile, site
 from massif_estate import stack as _stack
 
 
-def machine() -> int:
+def carrier() -> int:
     """Make the site's machine: key and passwords once, then simplon's `deploy carrier`."""
     return _machine.make(site.selected())
 
@@ -24,6 +31,31 @@ def host() -> int:
     return 0
 
 
-def stack(action: str) -> int:
-    """Run simplon's deploy up, down, stop, start or version for the site, through a tunnel to its Portainer."""
-    return _stack.run(site.selected(), action)
+def up() -> int:
+    """Deploy the version the repository names, once the stack is what is pushed."""
+    return _stack.up(site.selected())
+
+
+def down() -> int:
+    """Remove the site's stack."""
+    return _stack.run(site.selected(), deploy.down)
+
+
+def stop() -> int:
+    """Stop the site's stack without removing it."""
+    return _stack.run(site.selected(), deploy.stop, _typed("stop"))
+
+
+def start() -> int:
+    """Start the site's stopped stack again."""
+    return _stack.run(site.selected(), deploy.start, _typed("start"))
+
+
+def version() -> int:
+    """Print the version the site's stack runs."""
+    return _stack.run(site.selected(), deploy.version, _typed("version"))
+
+
+def _typed(word: str) -> SimpleNamespace:
+    """What simplon's `stop`, `start` and `version` take: the command line's context, of which they read these words."""
+    return SimpleNamespace(command_path=f"deploy {word}")

@@ -1,5 +1,5 @@
 """An estate as an operator has it: a manifest, a site, and a launcher that writes down how it was called."""
-import json
+import inspect
 import os
 import pwd
 import shutil
@@ -10,10 +10,12 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 from simplon.manifest import context
+from simplon.tasks import carrier, deploy
 
 MANIFEST = """\
 product: acme
@@ -55,23 +57,32 @@ cd:
 """
 
 LAUNCHER = """\
-#!/usr/bin/env python3
-import json, os, socket, ssl, sys
-from urllib.parse import urlsplit
-here = os.path.dirname(os.path.abspath(__file__))
-call = {"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd()}
-if "SSL_CERT_FILE" in os.environ:
-    with open(os.environ["SSL_CERT_FILE"]) as file:
-        call["authorities"] = file.read()
-if os.environ.get("LAUNCHER_ASKS_PORTAINER"):
-    at = urlsplit(os.environ["BOX_A_URL"])
-    with socket.create_connection((at.hostname, at.port), timeout=5) as plain:
-        with ssl.create_default_context().wrap_socket(plain, server_hostname=at.hostname):
-            call["portainer"] = "trusted"
-with open(os.path.join(here, "calls.jsonl"), "a") as out:
-    out.write(json.dumps(call) + "\\n")
-sys.exit(int(os.environ.get("LAUNCHER_RC", "0")))
+#!/bin/sh
+echo "$@" >> "$(dirname "$0")/started"
 """
+
+
+class Simplon:
+    """Stands for simplon's commands: writes down how each was called, and refuses a call the real one would not take."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[dict] = []
+        self.rc, self.asks_portainer = 0, False
+        for module, name in ((carrier, "up"), *((deploy, name) for name in ("up", "down", "stop", "start", "version"))):
+            word = "carrier" if module is carrier else name
+            monkeypatch.setattr(module, name, self._instead_of(word, inspect.signature(getattr(module, name))))
+
+    def _instead_of(self, word: str, real: inspect.Signature):
+        def called(*arguments, **named) -> int:
+            call = {"command": word, "arguments": dict(real.bind(*arguments, **named).arguments), "env": dict(os.environ)}
+            if "SSL_CERT_FILE" in os.environ:
+                call["authorities"] = Path(os.environ["SSL_CERT_FILE"]).read_text()
+            if self.asks_portainer:
+                with urllib.request.urlopen(os.environ["BOX_A_URL"], timeout=5) as answer:
+                    call["portainer"] = answer.status
+            self.calls.append(call)
+            return self.rc
+        return called
 
 
 class Estate:
@@ -83,10 +94,6 @@ class Estate:
         self.secrets = private / "secrets/prod/north-1.env"
         self.access = private / "secrets/prod/north-1-carrier.env"
         self.key = private / "keys/acme-carrier"
-
-    def calls(self) -> list[dict]:
-        record = self.root / "calls.jsonl"
-        return [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
 
 
 @pytest.fixture
@@ -109,6 +116,11 @@ def estate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Estate:
     yield held
     if before is not None:
         context.set_current(before)
+
+
+@pytest.fixture(autouse=True)
+def simplon(monkeypatch: pytest.MonkeyPatch) -> Simplon:
+    return Simplon(monkeypatch)
 
 
 @pytest.fixture
@@ -199,7 +211,9 @@ def server(estate: Estate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             try:
                 with plain:
                     plain.settimeout(5)
-                    context_.wrap_socket(plain, server_side=True).close()
+                    with context_.wrap_socket(plain, server_side=True) as held_open:
+                        if held_open.recv(4096):
+                            held_open.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             except OSError:
                 continue
     threading.Thread(target=answer, daemon=True).start()

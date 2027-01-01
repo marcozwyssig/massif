@@ -27,7 +27,7 @@ def _ssh(site: Site, *options: str) -> list[str]:
         raise TaskRefused(f"{site.settings.host_from} is missing in {site.plain_file}")
     known = site.product.root / "deploy" / "carriers" / f"{site.carrier.name}.known_hosts"
     if not known.is_file():
-        raise TaskRefused(f"missing: {known}. simplon writes it when it makes the machine (deploy machine)")
+        raise TaskRefused(f"missing: {known}. simplon writes it when it makes the machine (deploy carrier)")
     if not site.ssh_key.is_file():
         raise TaskRefused(f"missing: {site.ssh_key}. Put it back from your password manager")
     settings = {"IdentitiesOnly": "yes", "BatchMode": "yes", "ConnectTimeout": str(_CONNECT_S),
