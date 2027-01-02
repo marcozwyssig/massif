@@ -2,13 +2,19 @@ package info.zwyssig.massif.login;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -20,15 +26,17 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.preauth.x509.X509AuthenticationFilter;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * Protects the API that a product names with {@link ApiSettings}. It comes before the login of the browser, so a request
+ * Protects the API that a product names with {@link ApiSettings}, and the paths for machines that it names with
+ * {@link MachineSettings}. It comes before the login of the browser, so a request
  * without a proof gets 401 and never a login page.
  */
 @AutoConfiguration(before = BrowserLoginAutoConfiguration.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-@ConditionalOnBean(ApiSettings.class)
+@Conditional(ApiAutoConfiguration.Named.class)
 public class ApiAutoConfiguration {
 
     /** Before the browser login, and after any rules of the product itself. */
@@ -36,20 +44,46 @@ public class ApiAutoConfiguration {
 
     @Bean
     @Order(ORDER)
-    SecurityFilterChain massifApi(HttpSecurity http, ApiSettings settings) {
-        http.securityMatcher(settings.paths().toArray(String[]::new))
+    SecurityFilterChain massifApi(HttpSecurity http, ObjectProvider<ApiSettings> api,
+            ObjectProvider<MachineSettings> machines) {
+        Optional<ApiSettings> settings = Optional.ofNullable(api.getIfAvailable());
+        Optional<MachineSettings> machine = Optional.ofNullable(machines.getIfAvailable());
+        String[] forMachines = machine.map(MachineSettings::paths).orElse(List.of()).toArray(String[]::new);
+        http.securityMatcher(Stream.concat(settings.stream().flatMap(named -> named.paths().stream()),
+                        Stream.of(forMachines)).toArray(String[]::new))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
-                // A browser adds neither a token nor anything else by itself here, so another site has nothing to abuse.
+                // No session counts here, and a browser adds no token by itself. So another site has nothing to abuse.
                 .csrf(csrf -> csrf.disable())
-                .authorizeHttpRequests(paths -> paths.anyRequest().authenticated())
+                .authorizeHttpRequests(paths -> paths
+                        .requestMatchers(forMachines).access((caller, request) ->
+                                new AuthorizationDecision(MachineFilter.isMachine(caller.get())))
+                        .anyRequest().authenticated())
                 .exceptionHandling(refused -> refused
                         .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)));
-        settings.tokens().ifPresent(tokens -> http.oauth2ResourceServer(api -> api.jwt(jwt -> jwt
+        machine.ifPresent(named ->
+                http.addFilterAt(new MachineFilter(named.trust()), X509AuthenticationFilter.class));
+        settings.flatMap(ApiSettings::tokens).ifPresent(tokens -> http.oauth2ResourceServer(check -> check.jwt(jwt -> jwt
                 .decoder(decoder(tokens))
                 .jwtAuthenticationConverter(new KeycloakTokenConverter()))));
         return http.build();
+    }
+
+    /** The product names an API, paths for machines, or both. */
+    static final class Named extends AnyNestedCondition {
+
+        Named() {
+            super(ConfigurationPhase.REGISTER_BEAN);
+        }
+
+        @ConditionalOnBean(ApiSettings.class)
+        static final class Api {
+        }
+
+        @ConditionalOnBean(MachineSettings.class)
+        static final class Machines {
+        }
     }
 
     private static JwtDecoder decoder(ApiSettings.Tokens tokens) {
