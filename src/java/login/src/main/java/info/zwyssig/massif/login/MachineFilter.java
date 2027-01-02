@@ -39,10 +39,18 @@ final class MachineFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain next)
             throws ServletException, IOException {
-        if (request.getAttribute(CHAIN) instanceof X509Certificate[] chain && chain.length > 0) {
+        if (!fromABrowser(request) && request.getAttribute(CHAIN) instanceof X509Certificate[] chain && chain.length > 0) {
             trustedName(List.of(chain)).ifPresent(MachineFilter::signIn);
         }
         next.doFilter(request, response);
+    }
+
+    /**
+     * A browser shows a certificate it holds by itself, also when another site causes the request. Every browser sends
+     * these headers then, and a page cannot leave them out.
+     */
+    private static boolean fromABrowser(HttpServletRequest request) {
+        return request.getHeader("Sec-Fetch-Site") != null || request.getHeader("Origin") != null;
     }
 
     static boolean isMachine(Authentication authentication) {

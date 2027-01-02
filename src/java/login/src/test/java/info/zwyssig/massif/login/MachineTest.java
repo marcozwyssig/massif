@@ -139,6 +139,15 @@ class MachineTest {
     }
 
     @Test
+    void aCertificateInABrowserDoesNotCountSoNoOtherSiteCanUseIt() throws Exception {
+        for (String[] browser : List.of(new String[] {"Origin", "https://another.example"},
+                new String[] {"Sec-Fetch-Site", "cross-site"}, new String[] {"Sec-Fetch-Site", "none"})) {
+            assertThat(send(product, "node-a", "POST", "/api/machines/change", browser).statusCode())
+                    .as(browser[0]).isEqualTo(401);
+        }
+    }
+
+    @Test
     void aBrowserWithoutACertificateReachesTheLoginOnTheSamePort() throws Exception {
         HttpResponse<String> answer = send(product, null, "GET", "/page", "Accept", "text/html");
 

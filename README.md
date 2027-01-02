@@ -189,7 +189,8 @@ MachineSettings machineSettings(OwnNodes nodes) {
 The server checks the authority and the dates of a certificate. Whether it is one of the product's machines, the product
 decides; if it fails to, the machine stays out. The name is the common name in the certificate. The paths named here are
 for machines only, and a person with a valid token gets 403. On the other paths of the API a machine gets in too, but has
-no role. A request that brings a token counts as the person of the token, also with a certificate.
+no role. A request that brings a token counts as the person of the token, also with a certificate. A
+certificate in a browser does not count, so that no other site can make use of it.
 
 ## Work on it
 

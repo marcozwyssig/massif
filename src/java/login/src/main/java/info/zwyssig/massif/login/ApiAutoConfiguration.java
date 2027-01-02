@@ -54,7 +54,7 @@ public class ApiAutoConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
-                // No session counts here, and a browser adds no token by itself. So another site has nothing to abuse.
+                // No session counts here, a browser adds no token by itself, and its certificate does not count.
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(paths -> paths
                         .requestMatchers(forMachines).access((caller, request) ->
