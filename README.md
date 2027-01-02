@@ -99,6 +99,27 @@ values.
 how long, and the certificate of the authority mounted at `pki`. It never throws. Leave the mount out if the product
 issues no certificates.
 
+A database password is needed before Spring makes any bean. For that the product extends `EarlySecretLoader`, reads its own
+property names there and registers the class in `META-INF/spring.factories`:
+
+```java
+class DatabasePassword extends EarlySecretLoader {
+    DatabasePassword(DeferredLogFactory logs) { super(logs); }
+
+    @Override
+    protected Optional<EarlySecret> secret(ConfigurableEnvironment env) {
+        if (!env.getProperty("app.vault.enabled", Boolean.class, false)) {
+            return Optional.empty();   // nothing changes
+        }
+        return Optional.of(new EarlySecret("spring.datasource.password", settings(env),
+                new SecretLocation("secret", "app/db"), "password"));
+    }
+}
+```
+
+The application then starts with that secret or not at all. It waits up to 15 minutes for OpenBao and the secret; an
+unreadable secret ends the start at once.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker
