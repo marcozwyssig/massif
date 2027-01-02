@@ -17,6 +17,7 @@ from simplon.kernel import log
 from simplon.manifest.context import TaskRefused
 from simplon.tasks.carrier import SSH_PRIVATE_KEY_ENV
 
+from massif_estate import operator
 from massif_estate.site import Site
 
 #: ssh itself failed, not the command it was to run there.
@@ -89,9 +90,10 @@ def portainer_certificate(site: Site) -> str:
 
 @contextmanager
 def _key(site: Site) -> Iterator[Path]:
-    """The operator's key file, or without one the key from the environment, in a file that is gone after the block."""
+    """The operator's key file. In a workflow, or without one, the key from the environment, in a file that is gone after
+    the block."""
     given = os.environ.get(SSH_PRIVATE_KEY_ENV, "").strip()
-    if site.ssh_key.is_file() or not given:
+    if operator.has(site.ssh_key) or not given:
         if given:
             log.info(f"{site.ssh_key} counts, not {SSH_PRIVATE_KEY_ENV}")
         yield site.ssh_key
