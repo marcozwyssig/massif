@@ -108,7 +108,7 @@ final class FakeKeycloak implements AutoCloseable {
     /** A token signed by this realm. */
     String token(Map<String, Object> claims, String audience) {
         var all = new JWTClaimsSet.Builder().issuer(statedIssuer).subject("id-1").audience(audience)
-                .claim("preferred_username", "ada").issueTime(new Date())
+                .claim("preferred_username", "ada").issueTime(Date.from(Instant.now().minusSeconds(600)))
                 .expirationTime(Date.from(Instant.now().plusSeconds(300)));
         claims.forEach(all::claim);
         var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k1").build(), all.build());

@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,18 +32,33 @@ final class MachineFilter extends OncePerRequestFilter {
     private static final String CHAIN = "jakarta.servlet.request.X509Certificate";
 
     private final MachineTrust trust;
+    private final SignInReports reports;
 
-    MachineFilter(MachineTrust trust) {
+    MachineFilter(MachineTrust trust, SignInReports reports) {
         this.trust = trust;
+        this.reports = reports;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain next)
             throws ServletException, IOException {
-        if (request.getAttribute(CHAIN) instanceof X509Certificate[] chain && chain.length > 0) {
-            trustedName(List.of(chain)).ifPresent(MachineFilter::signIn);
+        if (!fromABrowser(request) && request.getAttribute(CHAIN) instanceof X509Certificate[] chain && chain.length > 0) {
+            Optional<String> name = commonName(chain[0].getSubjectX500Principal().getName());
+            Optional<String> refusal = refusal(List.of(chain), name);
+            reports.certificate(encoded(chain[0]), name, refusal);
+            if (refusal.isEmpty()) {
+                signIn(name.orElseThrow());
+            }
         }
         next.doFilter(request, response);
+    }
+
+    /**
+     * A browser shows a certificate it holds by itself, also when another site causes the request. Every browser sends
+     * these headers then, and a page cannot leave them out.
+     */
+    private static boolean fromABrowser(HttpServletRequest request) {
+        return request.getHeader("Sec-Fetch-Site") != null || request.getHeader("Origin") != null;
     }
 
     static boolean isMachine(Authentication authentication) {
@@ -56,23 +72,34 @@ final class MachineFilter extends OncePerRequestFilter {
         SecurityContextHolder.setContext(context);
     }
 
-    private Optional<String> trustedName(List<X509Certificate> chain) {
-        String subject = chain.getFirst().getSubjectX500Principal().getName();
-        String printable = subject.replaceAll("\\p{Cntrl}", "?");
-        Optional<String> name = commonName(subject);
+    /** Why this machine stays out; empty if it is trusted. */
+    private Optional<String> refusal(List<X509Certificate> chain, Optional<String> name) {
+        String subject = chain.getFirst().getSubjectX500Principal().getName().replaceAll("\\p{Cntrl}", "?");
+        String reason;
         if (name.isEmpty()) {
-            log.warn("refused a machine, its certificate does not have exactly one common name: {}", printable);
-            return name;
+            reason = "its certificate does not have exactly one common name";
+            log.warn("refused a machine, {}: {}", reason, subject);
+            return Optional.of(reason);
         }
         try {
             if (trust.trusts(chain)) {
-                return name;
+                return Optional.empty();
             }
-            log.warn("refused a machine, the product does not trust its certificate: {}", printable);
+            reason = "the product does not trust its certificate";
+            log.warn("refused a machine, {}: {}", reason, subject);
         } catch (RuntimeException e) {
-            log.warn("refused a machine, because the product failed to decide about its certificate: {}", printable, e);
+            reason = "the product failed to decide about its certificate";
+            log.warn("refused a machine, {}: {}", reason, subject, e);
         }
-        return Optional.empty();
+        return Optional.of(reason);
+    }
+
+    private static byte[] encoded(X509Certificate certificate) {
+        try {
+            return certificate.getEncoded();
+        } catch (CertificateEncodingException e) {
+            throw new IllegalStateException(e); // it has just come over the network in this form
+        }
     }
 
     /** Read by a parser: a common name can itself contain "CN=". */
