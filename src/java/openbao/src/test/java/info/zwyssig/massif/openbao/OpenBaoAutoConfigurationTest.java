@@ -1,7 +1,12 @@
 package info.zwyssig.massif.openbao;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import info.zwyssig.massif.openbao.TokenRenewalSettings.NamedToken;
+import java.time.Duration;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.SpringApplication;
@@ -79,5 +84,35 @@ class OpenBaoAutoConfigurationTest {
             assertThat(context.getBeansOfType(OpenBao.class)).containsOnlyKeys("one", "two");
             assertThat(server.requests).hasSize(2);
         }
+    }
+
+    @Test
+    void theProductsTokensAreRenewedInTheBackgroundUntilTheApplicationStops() {
+        try (var server = FakeTokens.with(1, 100)) {
+            var tokens = new TokenRenewalSettings(List.of(new NamedToken("one", server.openBao("a"))), 0.66,
+                    Duration.ofMillis(50));
+            var context = start(c -> c.registerBean(TokenRenewalSettings.class, () -> tokens));
+            TokenRenewer renewer = context.getBean(TokenRenewer.class);
+            await(() -> server.renewed.size() >= 2);
+
+            context.close();
+
+            assertThat(renewer.isRunning()).isFalse();
+        }
+    }
+
+    @Test
+    void withoutTokensNothingIsRenewed() {
+        try (var context = start(c -> { })) {
+            assertThat(context.getBeansOfType(TokenRenewer.class)).isEmpty();
+        }
+    }
+
+    private static void await(BooleanSupplier condition) {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            while (!condition.getAsBoolean()) {
+                Thread.sleep(10);
+            }
+        });
     }
 }

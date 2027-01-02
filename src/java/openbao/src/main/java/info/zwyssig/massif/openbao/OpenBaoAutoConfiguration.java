@@ -16,6 +16,8 @@ import org.springframework.context.annotation.Bean;
  *
  * <p>Once the application is ready, every {@link OpenBao} bean's token is checked and the outcome logged. A bad outcome
  * never stops the application.
+ *
+ * <p>A product that declares a {@link TokenRenewalSettings} bean has its tokens renewed in the background.
  */
 @AutoConfiguration
 public class OpenBaoAutoConfiguration {
@@ -32,6 +34,13 @@ public class OpenBaoAutoConfiguration {
     @Bean
     ApplicationListener<ApplicationReadyEvent> openBaoTokenCheck(ObjectProvider<OpenBao> all) {
         return ready -> all.orderedStream().forEach(OpenBaoAutoConfiguration::check);
+    }
+
+    @Bean
+    @ConditionalOnSingleCandidate(TokenRenewalSettings.class)
+    @ConditionalOnMissingBean
+    public TokenRenewer openBaoTokenRenewer(TokenRenewalSettings settings) {
+        return new TokenRenewer(settings);
     }
 
     private static void check(OpenBao openBao) {
