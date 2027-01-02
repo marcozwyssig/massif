@@ -26,14 +26,19 @@ public class KeycloakUserService extends OidcUserService {
     @Override
     public OidcUser loadUser(OidcUserRequest request) {
         OidcUser user = super.loadUser(request);
-        Set<String> roles = KeycloakRoles.in(claims(request.getAccessToken().getTokenValue()))
-                .or(() -> KeycloakRoles.in(user.getClaims()))
-                .orElse(Set.of());
-        if (roles.isEmpty()) {
+        OidcUser person = withRoles(user, request.getAccessToken().getTokenValue());
+        if (KeycloakRoles.of(person.getAuthorities()).isEmpty()) {
             log.warn("{} signed in without a role of the realm, so nothing that needs one is allowed",
                     SecurityContextCaller.name(user).replaceAll("\\p{Cntrl}", "?"));
         }
-        Set<GrantedAuthority> authorities = new LinkedHashSet<>(user.getAuthorities());
+        return person;
+    }
+
+    /** The same person with the roles of this access token, instead of those they had. */
+    static OidcUser withRoles(OidcUser user, String accessToken) {
+        Set<String> roles = KeycloakRoles.in(claims(accessToken)).or(() -> KeycloakRoles.in(user.getClaims()))
+                .orElse(Set.of());
+        Set<GrantedAuthority> authorities = new LinkedHashSet<>(KeycloakRoles.others(user.getAuthorities()));
         authorities.addAll(KeycloakRoles.authorities(roles));
         return new DefaultOidcUser(authorities, user.getIdToken(), user.getUserInfo());
     }
