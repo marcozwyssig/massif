@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -75,15 +76,48 @@ public class OpenBao {
         };
     }
 
+    /** How long the token is still valid. */
+    public Answer<TokenStatus> tokenStatus() {
+        return get("auth/token/lookup-self", body -> tokenStatus(body.path("data")));
+    }
+
+    /** Gives the token its whole period again. {@link Answer.Found} means that it worked, and holds no value. */
+    public Answer<Void> renewToken() {
+        return send(request("auth/token/renew-self").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                response -> response.statusCode() / 100 == 2 ? new Answer.Found<>(null) : failure(response.statusCode()));
+    }
+
+    boolean hasToken() {
+        return !settings.token().isEmpty();
+    }
+
+    /** Equal for two clients that use the same token at the same address. */
+    Access access() {
+        return new Access(settings.address(), settings.token());
+    }
+
+    record Access(String address, String token) {
+
+        @Override
+        public String toString() {
+            return "Access[address=" + address + ", token=***]";
+        }
+    }
+
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create(settings.address() + "/v1/" + path))
+                .header("X-Vault-Token", settings.token());
+    }
+
     private <T> Answer<T> get(String path, Function<JsonNode, Optional<T>> reader) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(settings.address() + "/v1/" + path))
-                .header("X-Vault-Token", settings.token())
-                .GET()
-                .build();
+        return send(request(path).GET().build(), response -> answer(response, reader));
+    }
+
+    private <T> Answer<T> send(HttpRequest request, Function<HttpResponse<String>, Answer<T>> reader) {
         // The request's own timeout ends with the headers on some JDKs, so the wait covers the whole answer here.
         CompletableFuture<HttpResponse<String>> sent = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            return answer(sent.get(settings.timeout().toNanos(), TimeUnit.NANOSECONDS), reader);
+            return reader.apply(sent.get(settings.timeout().toNanos(), TimeUnit.NANOSECONDS));
         } catch (TimeoutException e) {
             sent.cancel(true);
             return new Answer.Unavailable<>("no answer within " + settings.timeout());
@@ -100,7 +134,20 @@ public class OpenBao {
     }
 
     private static <T> Answer<T> answer(HttpResponse<String> response, Function<JsonNode, Optional<T>> reader) {
-        int status = response.statusCode();
+        if (response.statusCode() != 200) {
+            return failure(response.statusCode());
+        }
+        JsonNode body;
+        try {
+            body = JSON.readTree(response.body());
+        } catch (JacksonException e) {
+            return new Answer.Unreadable<>("not JSON"); // the exception could quote a secret
+        }
+        return reader.apply(body).<Answer<T>>map(Answer.Found::new)
+                .orElseGet(() -> new Answer.Unreadable<>("the answer has another form than expected"));
+    }
+
+    private static <T> Answer<T> failure(int status) {
         String reason = "HTTP " + status;
         if (status == 404) {
             return new Answer.Missing<>();
@@ -111,17 +158,18 @@ public class OpenBao {
         if (status == 429 || status >= 500) {
             return new Answer.Unavailable<>(reason);
         }
-        if (status != 200) {
-            return new Answer.Unreadable<>(reason);
+        return new Answer.Unreadable<>(reason);
+    }
+
+    private static Optional<TokenStatus> tokenStatus(JsonNode data) {
+        if (!data.isObject()) {
+            return Optional.empty();
         }
-        JsonNode body;
-        try {
-            body = JSON.readTree(response.body());
-        } catch (JacksonException e) {
-            return new Answer.Unreadable<>("not JSON"); // the exception could quote a secret
-        }
-        return reader.apply(body).<Answer<T>>map(Answer.Found::new)
-                .orElseGet(() -> new Answer.Unreadable<>("the answer has another form than expected"));
+        return Optional.of(new TokenStatus(seconds(data.path("ttl")), seconds(data.path("period"))));
+    }
+
+    private static Duration seconds(JsonNode value) {
+        return value.isIntegralNumber() ? Duration.ofSeconds(value.longValue()) : Duration.ZERO;
     }
 
     private static Optional<Secret> secret(JsonNode data) {

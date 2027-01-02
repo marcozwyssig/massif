@@ -82,6 +82,19 @@ switch (openBao.read(new SecretLocation("secret", "app/db"))) {
 At the start the token is checked and the outcome logged; a bad outcome does not stop the application. A product with
 several tokens declares one `OpenBao` bean for each. `new OpenBao(settings)` also works without Spring.
 
+A token runs out unless it is renewed. massif does that in the background for the tokens the product names; the name is
+for the log:
+
+```java
+@Bean
+TokenRenewalSettings tokenRenewal(OpenBao openBao) {
+    return new TokenRenewalSettings(List.of(new NamedToken("app", openBao)));
+}
+```
+
+Every 6 hours it looks at each token and renews it once 0.66 of its period has passed. A second constructor takes other
+values.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker
