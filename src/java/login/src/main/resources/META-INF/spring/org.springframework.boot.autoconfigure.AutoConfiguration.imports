@@ -1,2 +1,3 @@
 info.zwyssig.massif.login.LoginAutoConfiguration
+info.zwyssig.massif.login.ApiAutoConfiguration
 info.zwyssig.massif.login.BrowserLoginAutoConfiguration
