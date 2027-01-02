@@ -20,7 +20,7 @@ artifacts:
     registry: maven.pkg.github.com/marcozwyssig/massif
     image: gradle:9.7.1-jdk25
     group: info.zwyssig.massif
-    modules: [consensus, openbao]
+    modules: [consensus, openbao, login]
     path: build/maven
   jars-check: { kind: test-result, path: build/test/jars.json }
   # The Python package `massif-estate`, on PyPI: simplon's lock file takes packages from an index only.
