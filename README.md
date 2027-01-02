@@ -7,7 +7,7 @@ until December 2026. It holds four things, released together with one version:
 - **`consensus`**, a Java library: the Raft wiring (Apache Ratis), the mTLS material, and the table that records the last
   applied log index.
 - **`openbao`**, a Java library: reading secrets and their metadata from OpenBao. It does not need `consensus`.
-- **`login`**, a Java library: who makes a request, for products whose users are in Keycloak. It needs neither of the two.
+- **`login`**, a Java library: signing in with Keycloak, and who makes a request. It needs neither of the two.
 - **[`massif-estate`](src/python/estate/README.md)**, a Python package: the commands with which an operator's repository
   makes a site's machine, its secrets, and deploys the product there.
 
@@ -132,8 +132,32 @@ Caller caller = currentCaller.current();   // kind PERSON, MACHINE or NOBODY; na
 ```
 
 The roles are the realm roles of Keycloak in lower case, without Keycloak's own. A machine has none, and for nobody none
-is assumed. In the product's Spring Security configuration, `KeycloakUserService` belongs to the login in the browser and
-`KeycloakTokenConverter` to the check of tokens.
+is assumed. In the product's Spring Security configuration, `KeycloakTokenConverter` belongs to the check of tokens.
+
+### Signing in with the browser
+
+With `login` in the classpath every path of a web application is closed. The product says where its users are and which
+paths are open to everybody:
+
+```java
+@Bean
+LoginSettings loginSettings(ProductProperties own) {
+    var realm = new KeycloakRealm(own.addressForBrowsers(), own.addressForThisApplication());
+    return new LoginSettings(realm, own.clientId(), own.clientSecret(), List.of("/actuator/health/**"));
+}
+```
+
+An application without this bean does not start. One that is meant to run open, such as in development, has a
+`WithoutLogin` bean instead, and its log says so at every start.
+
+- A page leads to Keycloak and back. A script's request gets 401 instead.
+- The access token is renewed while the person works, and the roles with it: a role taken away in Keycloak is gone here
+  after the life of a token. While Keycloak does not answer, people go on working.
+- `POST /logout` ends the session here and in Keycloak.
+- In Keycloak the client needs the redirect address `<application>/login/oauth2/code/keycloak` and, for the sign-out,
+  `<application>/`.
+- If the product has Vaadin, Vaadin's own rules are added. Without it nothing of Vaadin is needed.
+- Rules of its own for some paths go into a `SecurityFilterChain` bean with a smaller `@Order`.
 
 ## Work on it
 

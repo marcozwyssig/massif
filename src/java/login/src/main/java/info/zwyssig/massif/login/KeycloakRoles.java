@@ -39,6 +39,12 @@ final class KeycloakRoles {
         return roles.stream().<GrantedAuthority>map(role -> new SimpleGrantedAuthority(PREFIX + role)).toList();
     }
 
+    /** The authorities that are no role. */
+    static List<GrantedAuthority> others(Collection<? extends GrantedAuthority> authorities) {
+        return authorities.stream().<GrantedAuthority>map(authority -> authority)
+                .filter(authority -> authority.getAuthority() == null || !authority.getAuthority().startsWith(PREFIX)).toList();
+    }
+
     static Set<String> of(Collection<? extends GrantedAuthority> authorities) {
         return authorities.stream().map(GrantedAuthority::getAuthority)
                 .filter(name -> name != null && name.startsWith(PREFIX)).map(name -> name.substring(PREFIX.length()))
