@@ -32,6 +32,11 @@ final class Browser {
         return send(HttpRequest.newBuilder(URI.create(base + path)).header("Accept", "application/json").build());
     }
 
+    HttpResponse<String> call(String method, String path, String token) {
+        return send(HttpRequest.newBuilder(URI.create(base + path)).header("Authorization", "Bearer " + token)
+                .header("Accept", "text/html").method(method, HttpRequest.BodyPublishers.noBody()).build());
+    }
+
     HttpResponse<String> post(String path, String csrf) {
         var request = page(URI.create(base + path)).header("Content-Type", "application/x-www-form-urlencoded");
         return send(request.POST(HttpRequest.BodyPublishers.ofString(csrf.isEmpty() ? "" : "_csrf=" + csrf)).build());

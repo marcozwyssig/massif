@@ -132,7 +132,7 @@ Caller caller = currentCaller.current();   // kind PERSON, MACHINE or NOBODY; na
 ```
 
 The roles are the realm roles of Keycloak in lower case, without Keycloak's own. A machine has none, and for nobody none
-is assumed. In the product's Spring Security configuration, `KeycloakTokenConverter` belongs to the check of tokens.
+is assumed.
 
 ### Signing in with the browser
 
@@ -152,12 +152,27 @@ An application without this bean does not start. One that is meant to run open, 
 
 - A page leads to Keycloak and back. A script's request gets 401 instead.
 - The access token is renewed while the person works, and the roles with it: a role taken away in Keycloak is gone here
-  after the life of a token. While Keycloak does not answer, people go on working.
+  after the life of a token. While Keycloak does not answer, people go on working for an hour at most.
 - `POST /logout` ends the session here and in Keycloak.
 - In Keycloak the client needs the redirect address `<application>/login/oauth2/code/keycloak` and, for the sign-out,
   `<application>/`.
 - If the product has Vaadin, Vaadin's own rules are added. Without it nothing of Vaadin is needed.
 - Rules of its own for some paths go into a `SecurityFilterChain` bean with a smaller `@Order`.
+
+### Access to an API with a token
+
+```java
+@Bean
+ApiSettings apiSettings(KeycloakRealm realm) {
+    return new ApiSettings(List.of("/api/**"), realm, "product-api");
+}
+```
+
+On these paths only a token counts, not a session of the browser. Its signature, issuer, times and audience are checked;
+in Keycloak an audience mapper puts `product-api` into the tokens that are meant for it. Without a valid token the answer
+is 401, without permission 403. The API keeps no session.
+
+It works with and without `LoginSettings`. Without them every path that is not the API is closed.
 
 ## Work on it
 

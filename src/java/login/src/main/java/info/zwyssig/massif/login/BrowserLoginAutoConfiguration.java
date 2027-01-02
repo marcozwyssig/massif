@@ -36,8 +36,8 @@ import org.springframework.util.ClassUtils;
 
 /**
  * Protects every path of a web application: whoever has not signed in through Keycloak gets in nowhere but on the
- * product's public paths. A product says {@link LoginSettings} or, to run open, {@link WithoutLogin}. With neither it
- * does not start.
+ * product's public paths. A product says {@link LoginSettings}, {@link ApiSettings} or both, or, to run open, {@link WithoutLogin}. With none of
+ * them it does not start.
  *
  * <p>A product's own rules for some paths go into a {@link SecurityFilterChain} bean with a smaller order.
  */
@@ -56,19 +56,33 @@ public class BrowserLoginAutoConfiguration {
 
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
-    SecurityFilterChain massifBrowserLogin(HttpSecurity http, ObjectProvider<LoginSettings> login,
+    SecurityFilterChain massifBrowserLogin(HttpSecurity http, ObjectProvider<LoginSettings> login, ObjectProvider<ApiSettings> api,
             ObjectProvider<WithoutLogin> withoutLogin) {
         LoginSettings settings = login.getIfAvailable();
         boolean open = withoutLogin.getIfAvailable() != null;
-        if (settings == null && !open) {
+        boolean hasApi = api.getIfAvailable() != null;
+        if (open && (settings != null || hasApi)) {
+            throw new IllegalStateException("the application has a WithoutLogin bean and also a "
+                    + (hasApi ? "ApiSettings" : "LoginSettings") + " bean; only one of the two can be meant");
+        }
+        if (settings == null && !open && !hasApi) {
             throw new IllegalStateException("nobody could sign in: the application has no LoginSettings bean. If it is"
                     + " meant to run open, it needs a WithoutLogin bean");
         }
-        if (settings != null && open) {
-            throw new IllegalStateException("the application has a LoginSettings bean and a WithoutLogin bean; only one"
-                    + " of the two can be meant");
+        if (open) {
+            return open(http);
         }
-        return open ? open(http) : closed(http, settings);
+        return settings == null ? nothingButTheApi(http) : closed(http, settings);
+    }
+
+    private static SecurityFilterChain nothingButTheApi(HttpSecurity http) {
+        return http.authorizeHttpRequests(paths -> paths
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .anyRequest().denyAll())
+                .exceptionHandling(refused -> refused
+                        .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .logout(logout -> logout.disable())
+                .build();
     }
 
     private static SecurityFilterChain open(HttpSecurity http) {

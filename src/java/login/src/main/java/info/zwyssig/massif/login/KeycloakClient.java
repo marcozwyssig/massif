@@ -3,6 +3,7 @@ package info.zwyssig.massif.login;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
@@ -41,9 +42,7 @@ final class KeycloakClient {
                 .tokenUri(realm.forBackend("token"))
                 .jwkSetUri(realm.forBackend("certs"))
                 .build();
-        var requests = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(TIMEOUT).build());
-        requests.setReadTimeout(TIMEOUT);
-        RestClient tokens = RestClient.builder().requestFactory(requests)
+        RestClient tokens = RestClient.builder().requestFactory(requests())
                 .configureMessageConverters(converters -> converters
                         .addCustomConverter(new FormHttpMessageConverter())
                         .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
@@ -55,5 +54,12 @@ final class KeycloakClient {
         var refresh = new RestClientRefreshTokenTokenResponseClient();
         refresh.setRestClient(tokens);
         renewal = refresh;
+    }
+
+    /** Calls to Keycloak that end after a while. */
+    static ClientHttpRequestFactory requests() {
+        var requests = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(TIMEOUT).build());
+        requests.setReadTimeout(TIMEOUT);
+        return requests;
     }
 }
