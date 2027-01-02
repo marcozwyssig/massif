@@ -96,13 +96,17 @@ there and these secrets, under the same names as in the site's secrets file:
 simplon asks for every name in `pass:` at every stage, so sites with different prefixes cannot share one `up` in this way:
 give their carriers the same `url_from:`, and each GitHub environment its own values.
 
-Actions, deploy, Run workflow asks for the site and the version. The job takes the values from its environment only where the
-files of the operator are missing; where both are there, the file counts and the command says so. The key lies in a file only
+Actions, deploy, Run workflow asks for the site and the version. In a workflow the values come from
+GitHub's environment alone, even if the runner is a machine with an operator's files. On your own machine the files count. The key lies in a file only
 the runner's user can read, and is removed at the end. The runner needs `python3`, `ssh` and `git`, and no Docker. `carrier`,
 `secrets` and `host` stay on your own machine.
 
 Whoever can run code on that runner as its user can read what a job there is given. Let no pull request from outside run on it
 without a maintainer's approval (`support:fork-approval` checks that for a public repository).
+
+## From 0.2.2 to 0.2.3
+
+In a workflow the files of an operator on the runner are not read any more. Every secret has to be in GitHub's environment.
 
 ## From 0.2.1 to 0.2.2
 

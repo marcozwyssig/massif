@@ -109,6 +109,7 @@ def estate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Estate:
     launcher.write_text(LAUNCHER)
     launcher.chmod(0o755)
     monkeypatch.setenv("DELIVERY_ROUTE", "venv")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)   # these tests run in a workflow themselves
     monkeypatch.setenv(context.ENVIRONMENT_ENV, "prod-north-1")
     before = context._CURRENT if hasattr(context, "_CURRENT") else None
     context.set_current(context.ProductContext("acme", held.root, held.manifest))

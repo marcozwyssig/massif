@@ -31,8 +31,46 @@ def job(pushed, tmp_path, monkeypatch):  # noqa: F811
     runner = tmp_path / "runner"
     runner.mkdir()
     monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     pushed.runner = runner
     return pushed
+
+
+@pytest.fixture
+def operators_files(job):
+    """The runner is a machine an operator deploys from too: their files are there, older than what GitHub has."""
+    job.secrets.parent.mkdir(parents=True)
+    job.secrets.write_text(FILLED)
+    job.secrets.chmod(0o600)
+    job.key.parent.mkdir()
+    job.key.write_text("an older key\n")
+    return job
+
+
+def test_the_environment_counts_in_a_workflow_even_beside_the_operators_files(operators_files, key_files, simplon):
+    assert commands.version() == 0
+    assert {name: simplon.calls[0]["env"][name] for name in SECRETS} == SECRETS
+    (key, _), = key_files
+    assert key != operators_files.key
+
+
+def test_a_secret_only_the_operators_file_has_is_missing_in_a_workflow(operators_files, monkeypatch, simplon):
+    monkeypatch.delenv("ACME_DNS_TOKEN")
+    monkeypatch.delenv(KEY)
+    with pytest.raises(TaskRefused, match=f"ACME_DNS_TOKEN, {KEY}"):
+        commands.up()
+    assert simplon.calls == []
+
+
+def test_a_private_repository_is_read_beside_the_operators_files(operators_files, private_repository, simplon):
+    assert commands.up() == 0
+    assert simplon.calls[0]["command"] == "up"
+
+
+def test_outside_a_workflow_the_environment_is_enough_without_files(job, monkeypatch, simplon):
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    assert commands.up() == 0
+    assert simplon.calls[0]["env"]["ACME_DB_PASSWORD"] == SECRETS["ACME_DB_PASSWORD"]
 
 
 @pytest.mark.parametrize("command", ["up", "version"])
@@ -52,7 +90,7 @@ def test_every_missing_secret_is_named_and_no_value(job, monkeypatch, simplon):
         commands.up()
     said = str(refused.value)
     assert "ACME_DNS_TOKEN" in said and "BOX_A_TOKEN" in said and KEY in said and "ACME_DB_PASSWORD" not in said
-    assert str(job.secrets) in said and "value-of" not in said
+    assert "value-of" not in said
     assert simplon.calls == []
 
 

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from simplon.manifest.context import TaskRefused
 from simplon.tasks import deploy
 
-from massif_estate import secretsfile, simplons, ssh
+from massif_estate import operator, secretsfile, simplons, ssh
 from massif_estate.site import Site
 
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -73,7 +73,7 @@ def _refuse_what_is_not_pushed(site: Site, given: Mapping[str, str]) -> None:
                               env={**os.environ, **login})
 
     # A person has a login of their own. A workflow's checkout has none left.
-    login = {} if site.secrets_file.is_file() else _login(site, given, git("remote", "get-url", "origin").stdout.strip())
+    login = {} if operator.has(site.secrets_file) else _login(site, given, git("remote", "get-url", "origin").stdout.strip())
     fetched = git("fetch", "--quiet", "origin", branch, **login)
     if fetched.returncode != 0:
         raise TaskRefused(f"git could not fetch {branch}: {fetched.stderr.strip()}")
