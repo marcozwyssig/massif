@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -156,6 +157,43 @@ class BrowserLoginTest {
         keycloak.accessTokenSeconds = 300;
         assertThat(browser.open("/page").body()).isEqualTo("PERSON ada [operator]");
         assertThat(keycloak.grants).containsExactly("authorization_code", "refresh_token", "authorization_code");
+    }
+
+    @Test
+    void whoLostEveryRoleHasNoneAfterTheRenewal() throws Exception {
+        keycloak.rolesInTheIdToken = List.of("operator");
+        signInUntilTheTokenExpires();
+        keycloak.roles = List.of();
+        keycloak.rolesInTheIdToken = List.of();
+
+        assertThat(browser.fetch("/page").body()).isEqualTo("PERSON ada []");
+    }
+
+    @Test
+    void rolesThatAreOnlyInTheIdTokenStayAfterTheRenewalAsTheyAreNow() throws Exception {
+        keycloak.roles = List.of();
+        keycloak.rolesInTheIdToken = List.of("operator");
+        signInUntilTheTokenExpires();
+        keycloak.rolesInTheIdToken = List.of("viewer");
+
+        assertThat(browser.fetch("/page").body()).isEqualTo("PERSON ada [viewer]");
+    }
+
+    @Test
+    void anyOtherRefusalOfKeycloakEndsTheSessionToo() throws Exception {
+        signInUntilTheTokenExpires();
+        keycloak.refreshStatus = 401;
+        keycloak.refusal = "invalid_client";
+
+        assertThat(browser.fetch("/page").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void withoutKeycloakASessionGoesOnForAnHourAtMost() {
+        Instant end = Instant.parse("2027-01-01T10:00:00Z");
+
+        assertThat(SessionRenewal.mayGoOn(end, end.plusSeconds(3599))).isTrue();
+        assertThat(SessionRenewal.mayGoOn(end, end.plusSeconds(3601))).isFalse();
     }
 
     @Test

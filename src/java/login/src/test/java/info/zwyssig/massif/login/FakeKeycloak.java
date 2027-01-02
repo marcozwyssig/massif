@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -35,6 +36,8 @@ final class FakeKeycloak implements AutoCloseable {
     final List<String> tokens = new CopyOnWriteArrayList<>();
     final List<String> wrongAddress = new CopyOnWriteArrayList<>();
     volatile List<String> roles = List.of("operator");
+    volatile List<String> rolesInTheIdToken = List.of();
+    volatile String refusal = "invalid_grant";
     volatile String statedIssuer;
     volatile int accessTokenSeconds = 300;
     volatile int refreshStatus = 200;
@@ -67,11 +70,13 @@ final class FakeKeycloak implements AutoCloseable {
             String grant = form(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)).get("grant_type");
             grants.add(grant);
             if (grant.equals("refresh_token") && refreshStatus != 200) {
-                answer(exchange, refreshStatus, refreshStatus == 400 ? "{\"error\":\"invalid_grant\"}" : "down");
+                answer(exchange, refreshStatus, refreshStatus < 500 ? "{\"error\":\"" + refusal + "\"}" : "down");
                 return;
             }
-            String access = token(Map.of("realm_access", Map.of("roles", roles)), "account");
-            String id = token(Map.of("nonce", nonce), "app");
+            String access = token(realmAccess(roles), "account");
+            var idClaims = new HashMap<>(realmAccess(rolesInTheIdToken));
+            idClaims.put("nonce", nonce);
+            String id = token(idClaims, "app");
             tokens.addAll(List.of(access, id));
             answer(exchange, 200, "{\"access_token\":\"" + access + "\",\"id_token\":\"" + id
                     + "\",\"refresh_token\":\"hidden-refresh-token\",\"token_type\":\"Bearer\",\"expires_in\":"
@@ -93,6 +98,11 @@ final class FakeKeycloak implements AutoCloseable {
     KeycloakRealm realm() {
         int port = server.getAddress().getPort();
         return new KeycloakRealm("http://localhost:" + port + "/realms/app", "http://127.0.0.1:" + port + "/realms/app");
+    }
+
+    /** As Keycloak does it: for somebody without any role the claim is not there at all. */
+    private static Map<String, Object> realmAccess(List<String> roles) {
+        return roles.isEmpty() ? Map.of() : Map.of("realm_access", Map.of("roles", roles));
     }
 
     /** A token signed by this realm. */
