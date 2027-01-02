@@ -1,0 +1,53 @@
+package info.zwyssig.massif.login;
+
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.JWTParser;
+import java.text.ParseException;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+
+/**
+ * Makes a person out of a sign-in in the browser. Keycloak puts the realm roles into the access token only, which
+ * Spring Security does not look into; a realm can be set up to put them into the ID token or the user information too.
+ */
+public class KeycloakUserService extends OidcUserService {
+
+    private static final Logger log = LoggerFactory.getLogger(KeycloakUserService.class);
+
+    @Override
+    public OidcUser loadUser(OidcUserRequest request) {
+        OidcUser user = super.loadUser(request);
+        Set<String> roles = KeycloakRoles.in(claims(request.getAccessToken().getTokenValue()))
+                .or(() -> KeycloakRoles.in(user.getClaims()))
+                .orElse(Set.of());
+        if (roles.isEmpty()) {
+            log.warn("{} signed in without a role of the realm, so nothing that needs one is allowed",
+                    SecurityContextCaller.name(user).replaceAll("\\p{Cntrl}", "?"));
+        }
+        Set<GrantedAuthority> authorities = new LinkedHashSet<>(user.getAuthorities());
+        authorities.addAll(KeycloakRoles.authorities(roles));
+        return new DefaultOidcUser(authorities, user.getIdToken(), user.getUserInfo());
+    }
+
+    /**
+     * The signature is not checked here: this token did not pass through the browser, it came from Keycloak itself in
+     * answer to our own request. One that is no JWT has no claims to read.
+     */
+    private static Map<String, Object> claims(String accessToken) {
+        try {
+            return Optional.ofNullable(JWTParser.parse(accessToken).getJWTClaimsSet()).map(JWTClaimsSet::getClaims)
+                    .orElse(Map.of());
+        } catch (ParseException e) {
+            return Map.of(); // the exception could quote the token
+        }
+    }
+}

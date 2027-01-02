@@ -2,11 +2,12 @@
 
 The shared foundation of the products suone (networks) and mazot (servers and IT services): what they have in common and
 what needs no product knowledge. suone was called `netctl` and mazot `infractl`; this repository was called `platform`
-until December 2026. It holds three things, released together with one version:
+until December 2026. It holds four things, released together with one version:
 
 - **`consensus`**, a Java library: the Raft wiring (Apache Ratis), the mTLS material, and the table that records the last
   applied log index.
 - **`openbao`**, a Java library: reading secrets and their metadata from OpenBao. It does not need `consensus`.
+- **`login`**, a Java library: who makes a request, for products whose users are in Keycloak. It needs neither of the two.
 - **[`massif-estate`](src/python/estate/README.md)**, a Python package: the commands with which an operator's repository
   makes a site's machine, its secrets, and deploys the product there.
 
@@ -45,6 +46,7 @@ dependencyResolutionManagement {
 // build.gradle.kts
 implementation("info.zwyssig.massif:consensus:<version>")
 implementation("info.zwyssig.massif:openbao:<version>")
+implementation("info.zwyssig.massif:login:<version>")
 ```
 
 The releases are the [tags](https://github.com/marcozwyssig/massif/tags) of this repository, without the `v`.
@@ -119,6 +121,19 @@ class DatabasePassword extends EarlySecretLoader {
 
 The application then starts with that secret or not at all. It waits up to 15 minutes for OpenBao and the secret; an
 unreadable secret ends the start at once.
+
+### Who is signed in
+
+`login` gives the product a `CurrentCaller` bean. Its answer has the same form for a browser session, a token and a client
+certificate:
+
+```java
+Caller caller = currentCaller.current();   // kind PERSON, MACHINE or NOBODY; name; roles
+```
+
+The roles are the realm roles of Keycloak in lower case, without Keycloak's own. A machine has none, and for nobody none
+is assumed. In the product's Spring Security configuration, `KeycloakUserService` belongs to the login in the browser and
+`KeycloakTokenConverter` to the check of tokens.
 
 ## Work on it
 
