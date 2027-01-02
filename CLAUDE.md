@@ -6,7 +6,8 @@ automation) and mazot (servers and IT services). Read this, then `README.md`. su
 
 ## What this is
 
-MECHANISM only: replication machinery - Raft wiring, mTLS material, appliedIndex persistence. Products ship their own
+MECHANISM only: replication machinery - Raft wiring, mTLS material, appliedIndex persistence - and reading secrets from
+OpenBao. Products ship their own
 data models. The invariant: **"gleiche Maschine, anderer Katalog"** - no product-specific data or models belong here.
 If a change requires product knowledge, it belongs in the product repo, not here.
 
@@ -14,12 +15,16 @@ Beside the Java library stands **massif-estate**, a small Python package with th
 needs around simplon: carrier, secrets, host, up, down, stop, start, version. The same invariant holds: names, paths
 and lists come from the caller's manifest, never from the code.
 
+Web components do not belong here but in [facette](https://github.com/marcozwyssig/facette). Products use facette for
+everything it has, and a general component that it lacks is added there.
+
 The delivery kernel lives in [simplon](https://github.com/marcozwyssig/simplon). `massif.yaml` is this repository's
 manifest; `.github/workflows/` is generated from it (`./massif.sh support workflows`), never edited by hand.
 
 ## Layout
 
     src/java/consensus/       Gradle module :consensus, group info.zwyssig.massif, tests in src/test
+    src/java/openbao/         Gradle module :openbao, reading secrets; does not need :consensus
     src/python/estate/        the Python package massif-estate, tests in tests/
     src/python/orchestrator/  the pinned simplon version and its lock file
     src/markdown/             older analyses
@@ -29,7 +34,7 @@ manifest; `.github/workflows/` is generated from it (`./massif.sh support workfl
 suone uses a released version from GitHub Packages. So: merge here, release a version, then bump the version in the
 product. A published version is never replaced.
 
-- One release, one version: the jar goes to GitHub Packages, then `massif-estate` to PyPI.
+- One release, one version: the jars go to GitHub Packages, then `massif-estate` to PyPI.
 - No `version` in a build script: the release passes it, and the Python package takes it from the git tag.
 - `db/changelog/massif-raft-applied-index.xml` keeps its `logicalFilePath` and the changeset's id and author.
   Liquibase identifies the changeset by them, and existing databases already ran it.
@@ -48,7 +53,7 @@ Exhaustiveness is product-side and load-bearing. Do not seal `ReplicatedEvent` h
     ./massif.sh test unit                     compile + tests, in Docker (Gradle 9, JDK 25)
     ./massif.sh test estate-unit              Python tests, against a real sshd on this machine
     ./massif.sh build estate-wheel            build the Python wheel, uploads nothing
-    ./massif.sh build maven-pack --tag vX.Y.Z  stage the jar under build/maven, uploads nothing
+    ./massif.sh build maven-pack --tag vX.Y.Z  stage the jars under build/maven, uploads nothing
     ./massif.sh test jars --tag vX.Y.Z         check what was staged
 
 ## Rules for massif-estate
