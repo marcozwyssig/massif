@@ -208,6 +208,12 @@ is reported once. A token and a certificate come with every request and are repo
 A certificate that the server itself refuses, because of its authority or dates, never reaches the product. An error in
 the listener is logged and stops nobody.
 
+### The state of Keycloak
+
+`new KeycloakStatusProbe(realm).probe()` tells whether Keycloak answers, whether it has the realm and whether its keys can
+be read. It needs no account and never throws. `problems()` names the setting that does not fit, for example an issuer
+that differs from the one Keycloak states, which would refuse every token.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker
