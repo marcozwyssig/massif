@@ -27,7 +27,7 @@ final class SecurityContextCaller implements CurrentCaller {
             case JwtAuthenticationToken token ->
                 person(name(token.getToken().getClaims().get(USER_NAME), token.getName()), token);
             case PreAuthenticatedAuthenticationToken certificate
-                    when certificate.getAuthorities().stream().anyMatch(MachineAuthority.class::isInstance) ->
+                    when MachineFilter.isMachine(certificate) ->
                 new Caller(Kind.MACHINE, certificate.getName(), Set.of());
             default -> Caller.nobody();
         };

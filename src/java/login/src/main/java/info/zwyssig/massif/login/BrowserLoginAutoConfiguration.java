@@ -3,6 +3,9 @@ package info.zwyssig.massif.login;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -36,7 +39,8 @@ import org.springframework.util.ClassUtils;
 
 /**
  * Protects every path of a web application: whoever has not signed in through Keycloak gets in nowhere but on the
- * product's public paths. A product says {@link LoginSettings}, {@link ApiSettings} or both, or, to run open, {@link WithoutLogin}. With none of
+ * product's public paths. A product says {@link LoginSettings}, {@link ApiSettings},
+ * {@link MachineSettings} or several of them, or, to run open, {@link WithoutLogin}. With none of
  * them it does not start.
  *
  * <p>A product's own rules for some paths go into a {@link SecurityFilterChain} bean with a smaller order.
@@ -57,15 +61,16 @@ public class BrowserLoginAutoConfiguration {
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
     SecurityFilterChain massifBrowserLogin(HttpSecurity http, ObjectProvider<LoginSettings> login, ObjectProvider<ApiSettings> api,
-            ObjectProvider<WithoutLogin> withoutLogin) {
+            ObjectProvider<MachineSettings> machines, ObjectProvider<WithoutLogin> withoutLogin) {
         LoginSettings settings = login.getIfAvailable();
         boolean open = withoutLogin.getIfAvailable() != null;
-        boolean hasApi = api.getIfAvailable() != null;
-        if (open && (settings != null || hasApi)) {
-            throw new IllegalStateException("the application has a WithoutLogin bean and also a "
-                    + (hasApi ? "ApiSettings" : "LoginSettings") + " bean; only one of the two can be meant");
+        List<String> protections = Stream.of(settings, api.getIfAvailable(), machines.getIfAvailable())
+                .filter(Objects::nonNull).map(found -> found.getClass().getSimpleName()).toList();
+        if (open && !protections.isEmpty()) {
+            throw new IllegalStateException("the application has a WithoutLogin bean and also "
+                    + String.join(", ", protections) + "; only one of the two can be meant");
         }
-        if (settings == null && !open && !hasApi) {
+        if (!open && protections.isEmpty()) {
             throw new IllegalStateException("nobody could sign in: the application has no LoginSettings bean. If it is"
                     + " meant to run open, it needs a WithoutLogin bean");
         }

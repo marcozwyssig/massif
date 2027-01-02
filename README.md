@@ -174,6 +174,23 @@ is 401, without permission 403. The API keeps no session.
 
 It works with and without `LoginSettings`. Without them every path that is not the API is closed.
 
+### Access for machines
+
+A machine proves its name with a client certificate. The server asks for one without insisting
+(`server.ssl.client-auth=want`), so a browser still gets in on the same port.
+
+```java
+@Bean
+MachineSettings machineSettings(OwnNodes nodes) {
+    return new MachineSettings(chain -> nodes.know(chain.getFirst()), List.of("/api/nodes/**"));
+}
+```
+
+The server checks the authority and the dates of a certificate. Whether it is one of the product's machines, the product
+decides; if it fails to, the machine stays out. The name is the common name in the certificate. The paths named here are
+for machines only, and a person with a valid token gets 403. On the other paths of the API a machine gets in too, but has
+no role. A request that brings a token counts as the person of the token, also with a certificate.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker

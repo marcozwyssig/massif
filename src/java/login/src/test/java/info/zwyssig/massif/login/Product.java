@@ -1,5 +1,7 @@
 package info.zwyssig.massif.login;
 
+import java.util.Arrays;
+import java.util.stream.Stream;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.ApplicationContextInitializer;
@@ -28,7 +30,7 @@ class Product {
             this.caller = caller;
         }
 
-        @GetMapping({"/page", "/public/page", "/api/page"})
+        @GetMapping({"/page", "/public/page", "/api/page", "/api/machines/page", "/internal/page"})
         String page() {
             Caller who = caller.current();
             return who.kind() + " " + who.name() + " " + who.roles();
@@ -49,16 +51,18 @@ class Product {
             return token.getToken();
         }
 
-        @PostMapping({"/change", "/api/change"})
+        @PostMapping({"/change", "/api/change", "/api/machines/change"})
         String change() {
             return "changed by " + caller.current().name();
         }
     }
 
-    static ConfigurableApplicationContext start(ApplicationContextInitializer<GenericApplicationContext> beans) {
+    static ConfigurableApplicationContext start(ApplicationContextInitializer<GenericApplicationContext> beans,
+            String... settings) {
         var application = new SpringApplication(Product.class, Pages.class);
         application.addInitializers(beans);
-        return application.run("--server.port=0", "--spring.main.banner-mode=off");
+        return application.run(Stream.concat(Stream.of("--server.port=0", "--spring.main.banner-mode=off"),
+                Arrays.stream(settings)).toArray(String[]::new));
     }
 
     static String address(ConfigurableApplicationContext context) {
