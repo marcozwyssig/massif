@@ -2,10 +2,11 @@
 
 The shared foundation of the products suone (networks) and mazot (servers and IT services): what they have in common and
 what needs no product knowledge. suone was called `netctl` and mazot `infractl`; this repository was called `platform`
-until December 2026. It holds two things, released together with one version:
+until December 2026. It holds three things, released together with one version:
 
 - **`consensus`**, a Java library: the Raft wiring (Apache Ratis), the mTLS material, and the table that records the last
   applied log index.
+- **`openbao`**, a Java library: reading secrets and their metadata from OpenBao. It does not need `consensus`.
 - **[`massif-estate`](src/python/estate/README.md)**, a Python package: the commands with which an operator's repository
   makes a site's machine, its secrets, and deploys the product there.
 
@@ -24,7 +25,7 @@ simplon.
 
 ## Use the Java library
 
-The library is in this repository's Maven registry on GitHub Packages:
+The libraries are in this repository's Maven registry on GitHub Packages:
 
 ```kotlin
 // settings.gradle.kts
@@ -42,15 +43,44 @@ dependencyResolutionManagement {
 }
 
 // build.gradle.kts
-implementation("info.zwyssig.massif:consensus:0.1.1")
+implementation("info.zwyssig.massif:consensus:<version>")
+implementation("info.zwyssig.massif:openbao:<version>")
 ```
 
 The releases are the [tags](https://github.com/marcozwyssig/massif/tags) of this repository, without the `v`.
 
 GitHub asks every reader for a token with `read:packages`, although this repository is public.
 
-The product's Liquibase master includes the applied-index table:
+For `consensus`, the product's Liquibase master includes the applied-index table:
 `<include file="db/changelog/massif-raft-applied-index.xml"/>`.
+
+### Secrets from OpenBao
+
+The product reads the address and the token from its own configuration and hands them over as a bean. Without that bean
+nothing connects.
+
+```java
+@Bean
+OpenBaoSettings openBaoSettings(ProductProperties own) {
+    return new OpenBaoSettings(own.address(), own.token(), Duration.ofSeconds(5));
+}
+```
+
+It then gets an `OpenBao` bean. Every outcome has its own type, so "no such secret" is never mistaken for "OpenBao is
+down":
+
+```java
+switch (openBao.read(new SecretLocation("secret", "app/db"))) {
+    case Answer.Found<Secret>(Secret secret) -> use(secret.field("password"));
+    case Answer.Missing<Secret> missing -> ...
+    case Answer.Refused<Secret>(String reason) -> ...
+    case Answer.Unavailable<Secret>(String reason) -> ...
+    case Answer.Unreadable<Secret>(String reason) -> ...
+}
+```
+
+At the start the token is checked and the outcome logged; a bad outcome does not stop the application. A product with
+several tokens declares one `OpenBao` bean for each. `new OpenBao(settings)` also works without Spring.
 
 ## Work on it
 
@@ -59,7 +89,7 @@ The product's Liquibase master includes the applied-index table:
     ./massif.sh support layout     show the tree against simplon's directory template
 
 A release is started by hand: the workflow `Release` with a version such as `v0.2.0`, first as a dry run. It asks
-for a green CI run of the commit, packs and checks the jar, uploads it and pushes the tag. Then it builds the Python
+for a green CI run of the commit, packs and checks the jars, uploads them and pushes the tag. Then it builds the Python
 package from the tag, checks it and uploads it to PyPI, which knows `release.yml` and its environment `pypi` as the
 publisher. A published version cannot be replaced; a mistake costs a new version.
 
