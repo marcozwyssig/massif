@@ -192,6 +192,22 @@ for machines only, and a person with a valid token gets 403. On the other paths 
 no role. A request that brings a token counts as the person of the token, also with a certificate. A
 certificate in a browser does not count, so that no other site can make use of it.
 
+### Who tried to sign in
+
+A product that has to answer who signed in and when adds a `SignInListener` bean and stores what it gets:
+
+```java
+@Bean
+SignInListener signInListener(OwnJournal journal) {
+    return attempt -> journal.add(attempt.time(), attempt.way(), attempt.name(), attempt.failure());
+}
+```
+
+It gets successes and failures, in the browser, with a token and with a certificate, and never the token itself. A session
+is reported once. A token and a certificate come with every request and are reported again after an hour at the earliest.
+A certificate that the server itself refuses, because of its authority or dates, never reaches the product. An error in
+the listener is logged and stops nobody.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker

@@ -7,6 +7,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken;
 
@@ -25,7 +26,7 @@ final class SecurityContextCaller implements CurrentCaller {
             case OAuth2AuthenticationToken browser when browser.getPrincipal() instanceof OidcUser user ->
                 person(name(user), browser);
             case JwtAuthenticationToken token ->
-                person(name(token.getToken().getClaims().get(USER_NAME), token.getName()), token);
+                person(name(token.getToken()), token);
             case PreAuthenticatedAuthenticationToken certificate
                     when MachineFilter.isMachine(certificate) ->
                 new Caller(Kind.MACHINE, certificate.getName(), Set.of());
@@ -39,6 +40,11 @@ final class SecurityContextCaller implements CurrentCaller {
 
     static String name(OidcUser user) {
         return name(user.getClaims().get(USER_NAME), user.getName());
+    }
+
+    /** Null if the token names nobody. */
+    static String name(Jwt token) {
+        return name(token.getClaims().get(USER_NAME), token.getSubject());
     }
 
     /** The user name, or the id of the account when the token has none. */

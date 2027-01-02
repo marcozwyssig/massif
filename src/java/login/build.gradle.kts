@@ -49,6 +49,7 @@ tasks.test { finalizedBy(testWithVaadin) }
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    maxParallelForks = 3 // each test class starts products of its own, on ports of their own
     jvmArgs("-Xshare:off")
 }
 

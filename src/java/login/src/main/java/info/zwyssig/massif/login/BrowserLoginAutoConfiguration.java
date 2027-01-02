@@ -61,7 +61,8 @@ public class BrowserLoginAutoConfiguration {
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
     SecurityFilterChain massifBrowserLogin(HttpSecurity http, ObjectProvider<LoginSettings> login, ObjectProvider<ApiSettings> api,
-            ObjectProvider<MachineSettings> machines, ObjectProvider<WithoutLogin> withoutLogin) {
+            ObjectProvider<MachineSettings> machines, SignInReports reports,
+            ObjectProvider<WithoutLogin> withoutLogin) {
         LoginSettings settings = login.getIfAvailable();
         boolean open = withoutLogin.getIfAvailable() != null;
         List<String> protections = Stream.of(settings, api.getIfAvailable(), machines.getIfAvailable())
@@ -77,7 +78,7 @@ public class BrowserLoginAutoConfiguration {
         if (open) {
             return open(http);
         }
-        return settings == null ? nothingButTheApi(http) : closed(http, settings);
+        return settings == null ? nothingButTheApi(http) : closed(http, settings, reports);
     }
 
     private static SecurityFilterChain nothingButTheApi(HttpSecurity http) {
@@ -98,7 +99,7 @@ public class BrowserLoginAutoConfiguration {
                 .build();
     }
 
-    private static SecurityFilterChain closed(HttpSecurity http, LoginSettings settings) {
+    private static SecurityFilterChain closed(HttpSecurity http, LoginSettings settings, SignInReports reports) {
         var keycloak = new KeycloakClient(settings);
         var clients = new HttpSessionOAuth2AuthorizedClientRepository();
         var contexts = new HttpSessionSecurityContextRepository();
@@ -134,6 +135,7 @@ public class BrowserLoginAutoConfiguration {
                         // Not back to the login: a failure that lasts would send the browser round in circles.
                         .failureHandler((request, response, failure) -> {
                             log.warn("a sign-in failed: {}", reason(failure));
+                            reports.failedInTheBrowser(reason(failure));
                             response.sendError(HttpStatus.UNAUTHORIZED.value());
                         }))
                 .logout(logout -> logout
