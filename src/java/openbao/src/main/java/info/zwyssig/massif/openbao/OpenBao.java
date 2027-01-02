@@ -1,6 +1,5 @@
 package info.zwyssig.massif.openbao;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -83,7 +82,7 @@ public class OpenBao {
 
     /** Gives the token its whole period again. {@link Answer.Found} means that it worked, and holds no value. */
     public Answer<Void> renewToken() {
-        return send(request("auth/token/renew-self").POST(HttpRequest.BodyPublishers.noBody()).build(),
+        return send(request("auth/token/renew-self", true).POST(HttpRequest.BodyPublishers.noBody()).build(),
                 response -> response.statusCode() / 100 == 2 ? new Answer.Found<>(null) : failure(response.statusCode()));
     }
 
@@ -104,13 +103,18 @@ public class OpenBao {
         }
     }
 
-    private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create(settings.address() + "/v1/" + path))
-                .header("X-Vault-Token", settings.token());
+    /** Any answer over HTTP, whatever its status; not {@link Answer.Found} only when there was none. */
+    Answer<HttpResponse<String>> exchange(String path, boolean withToken) {
+        return send(request(path, withToken).GET().build(), Answer.Found::new);
+    }
+
+    private HttpRequest.Builder request(String path, boolean withToken) {
+        var request = HttpRequest.newBuilder(URI.create(settings.address() + "/v1/" + path));
+        return withToken ? request.header("X-Vault-Token", settings.token()) : request;
     }
 
     private <T> Answer<T> get(String path, Function<JsonNode, Optional<T>> reader) {
-        return send(request(path).GET().build(), response -> answer(response, reader));
+        return send(request(path, true).GET().build(), response -> answer(response, reader));
     }
 
     private <T> Answer<T> send(HttpRequest request, Function<HttpResponse<String>, Answer<T>> reader) {
@@ -126,10 +130,7 @@ public class OpenBao {
             Thread.currentThread().interrupt();
             return new Answer.Unavailable<>("interrupted");
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException) {
-                return new Answer.Unavailable<>(e.getCause().getClass().getSimpleName());
-            }
-            throw new IllegalStateException("the request to OpenBao failed", e.getCause());
+            return new Answer.Unavailable<>(e.getCause().getClass().getSimpleName()); // its message may quote a header
         }
     }
 
@@ -137,14 +138,21 @@ public class OpenBao {
         if (response.statusCode() != 200) {
             return failure(response.statusCode());
         }
-        JsonNode body;
-        try {
-            body = JSON.readTree(response.body());
-        } catch (JacksonException e) {
-            return new Answer.Unreadable<>("not JSON"); // the exception could quote a secret
+        Optional<JsonNode> body = json(response.body());
+        if (body.isEmpty()) {
+            return new Answer.Unreadable<>("not JSON");
         }
-        return reader.apply(body).<Answer<T>>map(Answer.Found::new)
+        return reader.apply(body.get()).<Answer<T>>map(Answer.Found::new)
                 .orElseGet(() -> new Answer.Unreadable<>("the answer has another form than expected"));
+    }
+
+    /** Empty for a text that is no JSON. The exception is dropped, because it could quote a secret. */
+    static Optional<JsonNode> json(String text) {
+        try {
+            return Optional.of(JSON.readTree(text));
+        } catch (JacksonException e) {
+            return Optional.empty();
+        }
     }
 
     private static <T> Answer<T> failure(int status) {
@@ -161,7 +169,7 @@ public class OpenBao {
         return new Answer.Unreadable<>(reason);
     }
 
-    private static Optional<TokenStatus> tokenStatus(JsonNode data) {
+    static Optional<TokenStatus> tokenStatus(JsonNode data) {
         if (!data.isObject()) {
             return Optional.empty();
         }

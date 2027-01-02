@@ -95,6 +95,10 @@ TokenRenewalSettings tokenRenewal(OpenBao openBao) {
 Every 6 hours it looks at each token and renews it once 0.66 of its period has passed. A second constructor takes other
 values.
 
+`new OpenBaoStatusProbe(openBao, "pki").probe()` tells how OpenBao is right now: reachable, sealed, token accepted and for
+how long, and the certificate of the authority mounted at `pki`. It never throws. Leave the mount out if the product
+issues no certificates.
+
 ## Work on it
 
     ./massif.sh test unit          compile and run the JUnit tests, in Docker

@@ -19,10 +19,10 @@ public record SecretLocation(String mount, String path) {
     }
 
     /** A part such as {@code ..} would read another secret than the one the product named. */
-    private static void check(String what, String value) {
+    static void check(String what, String value) {
         if (value == null || Arrays.stream(value.split("/", -1))
                 .anyMatch(part -> part.isBlank() || part.equals(".") || part.equals(".."))) {
-            throw new IllegalArgumentException("the " + what + " of a secret has an empty part, '.' or '..': " + value);
+            throw new IllegalArgumentException("the " + what + " has an empty part, '.' or '..': " + value);
         }
     }
 
@@ -30,7 +30,7 @@ public record SecretLocation(String mount, String path) {
         return encoded(mount) + "/" + kind + "/" + encoded(path);
     }
 
-    private static String encoded(String value) {
+    static String encoded(String value) {
         return Arrays.stream(value.split("/"))
                 .map(part -> URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20"))
                 .collect(Collectors.joining("/"));
